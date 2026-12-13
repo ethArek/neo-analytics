@@ -1,10 +1,5 @@
-export type ClassifierConfig = {
-  swapMethodAllowlist: string[];
-};
-
 export type ClassifiedResult = {
   type: import('./classifier').ClassifiedType;
-  from?: string;
-  to?: string;
+  transfer?: import('../neo-client/neo-client.interface').NeoTransfer;
   reason: string;
 };

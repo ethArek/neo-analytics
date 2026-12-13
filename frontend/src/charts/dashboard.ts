@@ -140,8 +140,8 @@ export const initDashboardCharts = (data: DashboardChartData, theme: Theme = 'li
 
   const accent = getCssVar('--accent', '#16a34a');
 
-  const swapColor = '#f97316';
-  const swapRgb = '249, 115, 22';
+  const activityColor = '#f97316';
+  const activityRgb = '249, 115, 22';
   const oracleColor = '#8b5cf6';
   const oracleRgb = '139, 92, 246';
   const transferColor = '#0ea5a4';
@@ -153,7 +153,7 @@ export const initDashboardCharts = (data: DashboardChartData, theme: Theme = 'li
   const totalTxRgb = '37, 99, 235';
 
   const palette = [
-    swapColor,
+    activityColor,
     oracleColor,
     transferColor,
     gasColor,
@@ -182,8 +182,8 @@ export const initDashboardCharts = (data: DashboardChartData, theme: Theme = 'li
           {
             label: 'Transactions excluding GAS claims',
             data: normalizeSeries(series.transactionsExcludingGasClaims, labels.length),
-            borderColor: swapColor,
-            backgroundColor: withAlpha(swapRgb, 0.2),
+            borderColor: activityColor,
+            backgroundColor: withAlpha(activityRgb, 0.2),
             fill: true,
             tension: 0.35,
             borderWidth: 2,
@@ -208,27 +208,12 @@ export const initDashboardCharts = (data: DashboardChartData, theme: Theme = 'li
 
   const typeCtx = getContext('chart-types');
   if (typeCtx) {
-    const swapSeries = normalizeSeries(series.swaps, labels.length);
     const oracleSeries = normalizeSeries(series.oracle, labels.length);
     const transferSeries = normalizeSeries(series.transfers, labels.length);
     const gasSeries = normalizeSeries(series.gasClaims, labels.length);
     const othersSeries = normalizeSeries(series.others, labels.length);
     const typeTotals = labels.map((_, index) => {
-      return (
-        swapSeries[index] +
-        oracleSeries[index] +
-        transferSeries[index] +
-        gasSeries[index] +
-        othersSeries[index]
-      );
-    });
-    const swapPercent = swapSeries.map((value, index) => {
-      const total = typeTotals[index];
-      if (total <= 0) {
-        return 0;
-      }
-
-      return (value / total) * 100;
+      return oracleSeries[index] + transferSeries[index] + gasSeries[index] + othersSeries[index];
     });
     const oraclePercent = oracleSeries.map((value, index) => {
       const total = typeTotals[index];
@@ -269,11 +254,6 @@ export const initDashboardCharts = (data: DashboardChartData, theme: Theme = 'li
         labels,
         datasets: [
           {
-            label: 'Swaps',
-            data: swapPercent,
-            backgroundColor: withAlpha(swapRgb, 0.7),
-          },
-          {
             label: 'Oracle',
             data: oraclePercent,
             backgroundColor: withAlpha(oracleRgb, 0.7),
@@ -310,7 +290,7 @@ export const initDashboardCharts = (data: DashboardChartData, theme: Theme = 'li
                 const dataIndex = context.dataIndex ?? 0;
                 const total = typeTotals[dataIndex] ?? 0;
                 const label = context.dataset.label ?? '';
-                const counts = [swapSeries, oracleSeries, transferSeries, gasSeries, othersSeries];
+                const counts = [oracleSeries, transferSeries, gasSeries, othersSeries];
                 const count = counts[datasetIndex]?.[dataIndex] ?? 0;
                 const percent = total > 0 ? (count / total) * 100 : 0;
 
@@ -390,40 +370,6 @@ export const initDashboardCharts = (data: DashboardChartData, theme: Theme = 'li
             data: normalizeSeries(series.totalTxs, labels.length, fallbackTotalTxs),
             borderColor: totalTxColor,
             backgroundColor: withAlpha(totalTxRgb, 0.18),
-            fill: true,
-            tension: 0.35,
-            borderWidth: 2,
-          },
-        ],
-      },
-      options: {
-        maintainAspectRatio: false,
-        interaction: {
-          mode: 'index',
-          intersect: false,
-        },
-        plugins: {
-          legend: { display: false },
-        },
-        scales: {
-          y: { beginAtZero: true },
-        },
-      },
-    });
-  }
-
-  const swapsCtx = getContext('chart-swaps');
-  if (swapsCtx) {
-    createChart(swapsCtx, {
-      type: 'line',
-      data: {
-        labels,
-        datasets: [
-          {
-            label: 'Swaps',
-            data: normalizeSeries(series.swaps, labels.length),
-            borderColor: gasColor,
-            backgroundColor: withAlpha(gasRgb, 0.18),
             fill: true,
             tension: 0.35,
             borderWidth: 2,

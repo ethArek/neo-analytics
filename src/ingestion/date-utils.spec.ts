@@ -1,5 +1,7 @@
 import {
+  countInclusiveDays,
   formatDate,
+  normalizeIsoDate,
   parseDate,
   validateOptionalDateRange,
   yesterdayInTimeZone,
@@ -46,6 +48,17 @@ describe('date-utils', () => {
     expect(() => parseDate('2024/05/09')).toThrow(
       'Invalid date "2024/05/09". Expected YYYY-MM-DD.',
     );
+  });
+
+  it('normalizes ISO dates and rejects invalid dates', () => {
+    expect(normalizeIsoDate(' 2026-03-07 ')).toBe('2026-03-07');
+    expect(normalizeIsoDate('2026-02-30')).toBeNull();
+    expect(normalizeIsoDate('03-07-2026')).toBeNull();
+  });
+
+  it('counts inclusive day coverage', () => {
+    expect(countInclusiveDays('2026-03-07', '2026-03-10')).toBe(4);
+    expect(countInclusiveDays('2026-03-10', '2026-03-07')).toBe(0);
   });
 
   it('rejects date ranges where from is after to', () => {

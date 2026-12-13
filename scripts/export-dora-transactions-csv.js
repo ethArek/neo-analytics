@@ -5,11 +5,7 @@ const fs = require('fs');
 const path = require('path');
 const { Logger } = require('@nestjs/common');
 const { RpcNeoClient } = require('../src/neo-client/neo-client.service');
-const {
-  ClassifiedType,
-  classifyTransaction,
-  defaultSwapMethods,
-} = require('../src/classifier/classifier');
+const { ClassifiedType, classifyTransaction } = require('../src/classifier/classifier');
 
 const dayTxHeader = [
   'day_label',
@@ -269,18 +265,6 @@ const normalizeAddress = (value) => {
   return `0x${lower}`;
 };
 
-const getPrimaryTransfer = (transfers) => {
-  if (transfers.length === 0) {
-    return undefined;
-  }
-
-  const primary = transfers.find(
-    (transfer) => transfer.asset === 'NEO' || transfer.asset === 'GAS',
-  );
-
-  return primary ?? transfers[0];
-};
-
 const getNotificationSummary = (raw) => {
   if (!isRecord(raw) || !isRecord(raw.applicationLog)) {
     return {
@@ -435,10 +419,8 @@ const buildCsvRows = (transactions) => {
   }, {});
   const rows = transactions.map((transaction) => {
     const transfers = transaction.transfers ?? [];
-    const classification = classifyTransaction(transaction, {
-      swapMethodAllowlist: defaultSwapMethods,
-    });
-    const primaryTransfer = getPrimaryTransfer(transfers);
+    const classification = classifyTransaction(transaction);
+    const primaryTransfer = classification.transfer;
     const notificationSummary = getNotificationSummary(transaction.raw);
 
     counts[classification.type] += 1;
@@ -451,8 +433,8 @@ const buildCsvRows = (transactions) => {
       formatClassificationTypeLabel(classification.type),
       classification.reason,
       transfers.length,
-      normalizeAddress(classification.from) ?? '',
-      normalizeAddress(classification.to) ?? '',
+      normalizeAddress(primaryTransfer?.from) ?? '',
+      normalizeAddress(primaryTransfer?.to) ?? '',
       normalizeAsset(primaryTransfer?.asset) ?? '',
       primaryTransfer?.amount ?? '',
       normalizeMethod(transaction.invocation?.method) ?? '',
@@ -593,7 +575,6 @@ const run = async () => {
     console.log(`Blocks: ${blockStart}-${blockEnd}`);
   }
   console.log(`Rows: ${rows.length}`);
-  console.log(`SWAP: ${counts[ClassifiedType.SWAP]}`);
   console.log(`ORACLE: ${counts[ClassifiedType.ORACLE]}`);
   console.log(`TRANSFER: ${counts[ClassifiedType.NORMAL_TRANSFER]}`);
   console.log(`GAS_CLAIM: ${counts[ClassifiedType.GAS_CLAIM]}`);

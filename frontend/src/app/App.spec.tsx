@@ -5,10 +5,6 @@ jest.mock('../charts/dashboard', () => ({
   initDashboardCharts: jest.fn(),
 }));
 
-jest.mock('../charts/defi', () => ({
-  initDefiCharts: jest.fn(),
-}));
-
 jest.mock('../charts/neo-x', () => ({
   initNeoXCharts: jest.fn(),
 }));
@@ -52,8 +48,8 @@ describe('App', () => {
   it('renders the asset page when requested', () => {
     window.__PAGE__ = 'asset';
     window.__PAGE_DATA__ = {
-      assetLabel: 'FUSD',
-      assetId: '0xfusd',
+      assetLabel: 'GAS',
+      assetId: 'GAS',
       rangeLabel: '2026-03-01 to 2026-03-07',
       summary: {
         volumeLabel: '1,000.00',
@@ -62,26 +58,12 @@ describe('App', () => {
         activeAddresses: '6',
         uniqueSenders: '3',
         uniqueReceivers: '4',
-        swapsCount: '5',
         transfersCount: '2',
-        otherCount: '1',
-        swapShare: '62.50%',
+        otherCount: '6',
         transferShare: '25.00%',
         oracleCount: '1',
         gasClaimsCount: '0',
-        ignoredCount: '0',
-      },
-      defiRelation: {
-        marketSymbol: 'FUSD',
-        currentPrice: '$1.00',
-        change24h: '+0.10%',
-        change7d: null,
-        change30d: null,
-        trackedLiquidityUsd: '$100.00',
-        trackedLiquidityBalance: '100.00',
-        stablecoin: true,
-        hasMarketPrice: true,
-        hasTrackedLiquidity: true,
+        ignoredCount: '5',
       },
       typeBreakdown: [],
       dailyActivity: [],
@@ -92,8 +74,8 @@ describe('App', () => {
 
     render(<App />);
 
-    expect(screen.getByRole('heading', { name: 'FUSD' })).toBeInTheDocument();
-    expect(screen.getByText('DeFi relation')).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'GAS' })).toBeInTheDocument();
+    expect(screen.getByText('Active addresses')).toBeInTheDocument();
   });
 
   it('renders the Neo X page when requested', () => {

@@ -11,7 +11,6 @@ import {
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { ApiExcludeEndpoint, ApiQuery, ApiTags } from '@nestjs/swagger';
-import { Prisma } from '@prisma/client';
 import {
   formatDate,
   parseDate,
@@ -282,37 +281,6 @@ export class ApiController {
     return { status: 'ok', from, to: endDate, days: days.length };
   }
 
-  @Post('jobs/backfill-swap-usd')
-  @ApiExcludeEndpoint()
-  async backfillSwapUsd(
-    @Body('from') from: string,
-    @Body('to') to: string | undefined,
-    @Headers('x-admin-token') token?: string,
-  ) {
-    if (!this.isAuthorized(token)) {
-      return { status: 'error', message: 'Unauthorized' };
-    }
-
-    if (!from) {
-      return { status: 'error', message: 'from is required' };
-    }
-
-    this.assertValidDateRange(from, to);
-    try {
-      const result = await this.ingestionService.backfillSwapUsdValues(from, to);
-
-      return {
-        status: 'ok',
-        from,
-        to: result.to,
-        days: result.days,
-        transactions: result.transactions,
-      };
-    } catch (error) {
-      return this.serializeJobError(error);
-    }
-  }
-
   @Post('jobs/backfill-10-minutes')
   @ApiExcludeEndpoint()
   async backfillTenMinutes(@Body('from') from?: string, @Headers('x-admin-token') token?: string) {
@@ -351,8 +319,6 @@ export class ApiController {
     return stats.reduce(
       (acc, stat) => {
         acc.totalTxCount += stat.totalTxCount;
-        acc.swapsCount += stat.swapsCount;
-        acc.swapsUsdValue = this.addDecimalStrings(acc.swapsUsdValue, stat.swapsUsdValue);
         acc.oracleCount += stat.oracleCount;
         acc.transfersCount += stat.transfersCount;
         acc.gasClaimsCount += stat.gasClaimsCount;
@@ -371,8 +337,6 @@ export class ApiController {
       {
         date: stats[0]?.date ?? new Date(),
         totalTxCount: 0,
-        swapsCount: 0,
-        swapsUsdValue: '0',
         oracleCount: 0,
         transfersCount: 0,
         gasClaimsCount: 0,
@@ -392,8 +356,6 @@ export class ApiController {
   private serializeStat(stat: {
     date: Date;
     totalTxCount: number;
-    swapsCount: number;
-    swapsUsdValue: string;
     oracleCount: number;
     transfersCount: number;
     gasClaimsCount: number;
@@ -449,13 +411,6 @@ export class ApiController {
     }
 
     return Math.floor(parsed);
-  }
-
-  private addDecimalStrings(left: string, right: string): string {
-    const leftDecimal = new Prisma.Decimal(left);
-    const rightDecimal = new Prisma.Decimal(right);
-
-    return leftDecimal.add(rightDecimal).toString();
   }
 
   private buildDateRange(from: string, to: string): string[] {

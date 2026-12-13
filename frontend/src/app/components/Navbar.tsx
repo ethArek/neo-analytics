@@ -29,9 +29,6 @@ export const Navbar: React.FC<NavbarProps> = ({
           <span>Neo X</span>
           <span className="nav-badge">new</span>
         </a>
-        <a className={navClass(nav?.defi)} href="/defi">
-          DeFi
-        </a>
         <a className={navClass(nav?.faq)} href="/faq">
           FAQ
         </a>

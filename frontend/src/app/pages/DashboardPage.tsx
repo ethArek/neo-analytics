@@ -118,15 +118,6 @@ export const DashboardPage: React.FC = () => {
             <canvas id="chart-activity" className="chart-canvas"></canvas>
           </div>
         </div>
-        <div className="chart-card" data-animate style={delayStyle('0.14s')}>
-          <div className="chart-title">
-            <h3>Swaps</h3>
-            <span>Per day (range)</span>
-          </div>
-          <div className="chart-area">
-            <canvas id="chart-swaps" className="chart-canvas"></canvas>
-          </div>
-        </div>
         <div className="chart-card" data-animate style={delayStyle('0.15s')}>
           <div className="chart-title">
             <h3>Active addresses</h3>

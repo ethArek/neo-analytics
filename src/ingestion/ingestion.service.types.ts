@@ -1,14 +1,10 @@
-import type { Prisma } from '@prisma/client';
-import type { NeoTransaction } from '../neo-client/neo-client.interface';
 import type {
   DailyAssetStatRecord,
   DailyContractStatRecord,
   DailyMethodStatRecord,
   DailyStatRecord,
   DailyTransferCreateRecord,
-  DailyTransferRecord,
   DailyTxCreateRecord,
-  DailyTxRecord,
 } from './ingestion.types';
 
 export type BlockRange = {
@@ -34,26 +30,7 @@ export type ContractAggregate = {
   count: number;
 };
 
-export type TransactionBatch = {
-  transactions: NeoTransaction[];
-  blockRange?: BlockRange;
-};
-
-export type SwapPricingContext = {
-  usdPricesByAsset: Map<string, Prisma.Decimal>;
-  decimalsByAsset: Map<string, number | null>;
-};
-
-export type SwapPriceApiRow = {
-  symbol?: unknown;
-  unwrappedSymbol?: unknown;
-  hash?: unknown;
-  usd_price?: unknown;
-};
-
 export type DailySummary = {
-  dailyTx: DailyTxRecord[];
-  dailyTransfers: DailyTransferRecord[];
   dailyAssetStats: DailyAssetStatRecord[];
   dailyMethodStats: DailyMethodStatRecord[];
   dailyContractStats: DailyContractStatRecord[];
@@ -66,6 +43,9 @@ export type BlockIndexState = {
 };
 
 export type StreamState = BlockIndexState & {
+  directory: string;
+  batchCount: number;
+  seenTxids: Set<string>;
   day: Date;
   txBuffer: DailyTxCreateRecord[];
   transferBuffer: DailyTransferCreateRecord[];
@@ -75,8 +55,6 @@ export type StreamState = BlockIndexState & {
   senders: Set<string>;
   receivers: Set<string>;
   addresses: Set<string>;
-  swapsCount: number;
-  swapsUsdValue: Prisma.Decimal;
   oracleCount: number;
   transfersCount: number;
   gasClaimsCount: number;

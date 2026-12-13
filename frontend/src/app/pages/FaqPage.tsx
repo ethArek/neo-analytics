@@ -64,21 +64,6 @@ export const FaqPage: React.FC = () => {
             </p>
           </details>
           <details>
-            <summary>How is a transaction detected as a swap?</summary>
-            <p>
-              Swaps are detected when swap-like methods are called and there are multiple transfers,
-              or when known DEX contracts and swap notifications are present.
-            </p>
-          </details>
-          <details>
-            <summary>Are DeFi metrics fully historical?</summary>
-            <p>
-              No. DeFi metrics live on their own page and begin on the published availability date
-              for the current deployment. Earlier periods are intentionally not backfilled when the
-              methodology would not match.
-            </p>
-          </details>
-          <details>
             <summary>Is this open source?</summary>
             <p>Yes. The project source is published on GitHub together with setup instructions.</p>
           </details>

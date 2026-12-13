@@ -1,6 +1,6 @@
 import { Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { type DailyStat, type DailyTx, type IngestionCursor, Prisma } from '@prisma/client';
+import { type DailyStat, type IngestionCursor, Prisma } from '@prisma/client';
 import { IngestionService } from '../src/ingestion/ingestion.service';
 import type {
   DailyAssetStatCreateRecord,
@@ -26,10 +26,6 @@ class FakePrismaService implements IngestionPrismaClient {
   > = {};
   ingestionLockData: Record<string, { expiresAt: Date; holder: string }> = {};
 
-  $executeRaw = async (_query: Prisma.Sql): Promise<number> => {
-    return 0;
-  };
-
   dailyTx = {
     createMany: async ({ data }: { data: DailyTxCreateRecord[]; skipDuplicates?: boolean }) => {
       this.dailyTxData.push(...data);
@@ -44,47 +40,6 @@ class FakePrismaService implements IngestionPrismaClient {
       const after = this.dailyTxData.length;
 
       return { count: before - after };
-    },
-    findMany: async (args: {
-      where: {
-        date: Date;
-        type?: 'SWAP';
-      };
-      orderBy?: Array<{ txid: 'asc' }>;
-      select?: {
-        date?: boolean;
-        txid?: boolean;
-        swapUsdValue?: boolean;
-      };
-    }) => {
-      return this.dailyTxData
-        .filter((tx) => {
-          if (tx.date.getTime() !== args.where.date.getTime()) {
-            return false;
-          }
-
-          if (args.where.type && tx.type !== args.where.type) {
-            return false;
-          }
-
-          return true;
-        })
-        .map((tx) => ({
-          date: tx.date,
-          txid: tx.txid,
-          swapUsdValue:
-            tx.swapUsdValue === null ? null : new Prisma.Decimal(tx.swapUsdValue ?? '0'),
-        }));
-    },
-    update: async (args: { where: { txid: string }; data: { swapUsdValue: string } }) => {
-      const tx = this.dailyTxData.find((entry) => entry.txid === args.where.txid);
-      if (!tx) {
-        throw new Error(`Transaction not found: ${args.where.txid}`);
-      }
-
-      tx.swapUsdValue = args.data.swapUsdValue;
-
-      return this.buildDailyTx(tx);
     },
   };
 
@@ -107,34 +62,6 @@ class FakePrismaService implements IngestionPrismaClient {
       const after = this.dailyTransferData.length;
 
       return { count: before - after };
-    },
-    findMany: async (args: {
-      where: {
-        date: Date;
-        txid?: { in: string[] };
-      };
-      orderBy?: Array<{ txid: 'asc' } | { transferIndex: 'asc' }>;
-    }) => {
-      return this.dailyTransferData
-        .filter((transfer) => {
-          if (transfer.date.getTime() !== args.where.date.getTime()) {
-            return false;
-          }
-
-          if (args.where.txid && !args.where.txid.in.includes(transfer.txid)) {
-            return false;
-          }
-
-          return true;
-        })
-        .map((transfer) => ({
-          txid: transfer.txid,
-          transferIndex: transfer.transferIndex,
-          asset: transfer.asset,
-          amountRaw: new Prisma.Decimal(transfer.amountRaw),
-          from: transfer.from ?? null,
-          to: transfer.to ?? null,
-        }));
     },
   };
 
@@ -199,33 +126,6 @@ class FakePrismaService implements IngestionPrismaClient {
 
       return this.buildDailyStat(where.date, record);
     },
-    findMany: async (args: {
-      where: {
-        date: {
-          gte: Date;
-          lte?: Date;
-        };
-      };
-      orderBy: { date: 'asc' };
-      select?: { date?: boolean };
-    }) => {
-      return Object.entries(this.dailyStatData)
-        .map(([key]) => ({
-          date: new Date(key),
-        }))
-        .filter((record) => {
-          if (record.date < args.where.date.gte) {
-            return false;
-          }
-
-          if (args.where.date.lte && record.date > args.where.date.lte) {
-            return false;
-          }
-
-          return true;
-        })
-        .sort((left, right) => left.date.getTime() - right.date.getTime());
-    },
     upsert: async ({
       where,
       update,
@@ -240,21 +140,6 @@ class FakePrismaService implements IngestionPrismaClient {
       this.dailyStatData[key] = record;
 
       return this.buildDailyStat(where.date, record);
-    },
-    update: async (args: { where: { date: Date }; data: { swapsUsdValue: string } }) => {
-      const key = args.where.date.toISOString();
-      const existing = this.dailyStatData[key];
-      if (!existing) {
-        throw new Error(`Daily stat not found: ${key}`);
-      }
-
-      const nextRecord: DailyStatUpsertRecord = {
-        ...existing,
-        swapsUsdValue: args.data.swapsUsdValue,
-      };
-      this.dailyStatData[key] = nextRecord;
-
-      return this.buildDailyStat(args.where.date, nextRecord);
     },
     deleteMany: async ({ where }: { where: { date: Date } }) => {
       const key = where.date.toISOString();
@@ -347,33 +232,6 @@ class FakePrismaService implements IngestionPrismaClient {
   $transaction = async <T>(callback: (tx: IngestionPrismaClient) => Promise<T>): Promise<T> =>
     callback(this);
 
-  private buildDailyTx(record: DailyTxCreateRecord): DailyTx {
-    return {
-      id: 1,
-      date: record.date,
-      txid: record.txid,
-      timestamp: new Date(record.timestamp),
-      type: record.type,
-      from: record.from ?? null,
-      to: record.to ?? null,
-      asset: record.asset ?? null,
-      amountRaw:
-        record.amountRaw === null || record.amountRaw === undefined
-          ? null
-          : new Prisma.Decimal(record.amountRaw),
-      swapUsdValue:
-        record.swapUsdValue === null || record.swapUsdValue === undefined
-          ? null
-          : new Prisma.Decimal(record.swapUsdValue),
-      transferCount: record.transferCount,
-      method: record.method ?? null,
-      contract: record.contract ?? null,
-      blockIndex: record.blockIndex ?? null,
-      rawJson: this.toJsonValue(record.rawJson),
-      createdAt: new Date(),
-    };
-  }
-
   private buildDailyStat(date: Date, record: DailyStatUpsertRecord): DailyStat {
     const now = new Date();
 
@@ -381,8 +239,6 @@ class FakePrismaService implements IngestionPrismaClient {
       id: 1,
       date,
       totalTxCount: record.totalTxCount,
-      swapsCount: record.swapsCount,
-      swapsUsdValue: new Prisma.Decimal(record.swapsUsdValue),
       oracleCount: record.oracleCount,
       transfersCount: record.transfersCount,
       gasClaimsCount: record.gasClaimsCount,
@@ -399,11 +255,6 @@ class FakePrismaService implements IngestionPrismaClient {
       updatedAt: now,
     };
   }
-
-  private toJsonValue(value: Prisma.InputJsonValue | null | undefined): Prisma.JsonValue {
-    return JSON.parse(JSON.stringify(value ?? null));
-  }
-
   private buildIngestionCursor(
     network: string,
     record: { lastProcessedBlock?: number; lastProcessedTimestamp?: Date },
@@ -464,8 +315,7 @@ describe('IngestionService', () => {
 
     const stat = prisma.dailyStatData[new Date(Date.UTC(2024, 4, 1)).toISOString()];
     expect(stat.totalTxCount).toBe(2);
-    expect(stat.swapsCount).toBe(1);
-    expect(stat.transfersCount).toBe(1);
+    expect(stat.transfersCount).toBe(2);
     expect(stat.gasClaimsCount).toBe(0);
     expect(stat.othersCount).toBe(0);
     expect(stat.realUsageTotal).toBe(2);
@@ -495,72 +345,27 @@ describe('IngestionService', () => {
     expect(prisma.dailyContractStatData[0].txCount).toBe(1);
   });
 
-  it('computes and persists swap USD values from Flamingo pricing data', async () => {
-    const fetchSpy = jest.spyOn(globalThis, 'fetch').mockResolvedValue(
-      new Response(
-        JSON.stringify([
-          {
-            symbol: 'NEO',
-            hash: '0xef4073a0f2b305a38ec4050e4d3d28bc40ea63f5',
-            usd_price: 2.5,
-          },
-          {
-            symbol: 'GAS',
-            hash: '0xd2a4cff31913016155e38e474a2c06d08be276cf',
-            usd_price: 1.25,
-          },
-        ]),
-        {
-          status: 200,
-          headers: {
-            'Content-Type': 'application/json',
-          },
-        },
-      ),
-    );
-
+  it('stores addresses, asset and amount from the same classified transfer', async () => {
+    const token = { from: 'a', to: 'b', asset: '0xabc', amount: '42' };
+    const neo = { from: 'c', to: 'd', asset: 'NEO', amount: '1' };
+    const claim = { to: 'e', asset: 'GAS', amount: '7' };
+    const base = { timestamp: '2024-05-02T12:00:00Z', raw: {} };
     const neoClient: NeoClient = {
       fetchTransactionsForDay: async () => ({
         transactions: [
-          {
-            txid: 'swap-usd-1',
-            timestamp: new Date().toISOString(),
-            blockIndex: 1,
-            invocation: { contract: '0xanycontract', method: 'swap' },
-            transfers: [
-              { from: 'a', to: 'b', asset: 'NEO', amount: '2' },
-              { from: 'b', to: 'a', asset: 'GAS', amount: '300000000' },
-            ],
-            raw: {},
-          },
+          { ...base, txid: 'token', transfers: [token, neo] },
+          { ...base, txid: 'claim', transfers: [neo, { asset: 'GAS' }, claim] },
         ],
       }),
     };
     const prisma = new FakePrismaService();
-    const configService = new ConfigService({
-      app: {
-        neoNetwork: 'MainNet',
-        flamingoPriceApiUrl: 'https://prices.local/latest',
-      },
-    });
-    const service = new IngestionService(neoClient, prisma, configService);
-    try {
-      await service.ingestDay('2024-05-01');
+    const config = new ConfigService({ app: { neoNetwork: 'MainNet' } });
+    await new IngestionService(neoClient, prisma, config).ingestDay('2024-05-02');
 
-      expect(fetchSpy).toHaveBeenCalledWith('https://prices.local/latest', {
-        signal: expect.any(AbortSignal),
-        headers: {
-          Accept: 'application/json',
-        },
-      });
-      expect(prisma.dailyTxData).toHaveLength(1);
-      expect(prisma.dailyTxData[0].swapUsdValue).toBe('5.00000000');
-
-      const stat = prisma.dailyStatData[new Date(Date.UTC(2024, 4, 1)).toISOString()];
-      expect(stat.swapsUsdValue).toBe('5.00000000');
-    } finally {
-      fetchSpy.mockRestore();
-    }
+    expect(prisma.dailyTxData).toMatchObject([
+      { type: 'NORMAL_TRANSFER', from: '0xa', to: '0xb', asset: '0xabc', amountRaw: '42' },
+      { type: 'GAS_CLAIM', to: '0xe', asset: 'GAS', amountRaw: '7' },
+    ]);
   });
 
   it('persists values exceeding int64 safely', async () => {
@@ -730,9 +535,8 @@ describe('IngestionService', () => {
 
     const stat = prisma.dailyStatData[new Date(Date.UTC(2024, 4, 3)).toISOString()];
     expect(stat.totalTxCount).toBe(5);
-    expect(stat.swapsCount).toBe(2);
     expect(stat.oracleCount).toBe(0);
-    expect(stat.transfersCount).toBe(1);
+    expect(stat.transfersCount).toBe(3);
     expect(stat.gasClaimsCount).toBe(1);
     expect(stat.othersCount).toBe(1);
     expect(stat.realUsageTotal).toBe(4);
@@ -753,8 +557,8 @@ describe('IngestionService', () => {
     expect(prisma.dailyContractStatData[0].txCount).toBe(2);
 
     const serialized = prisma.dailyTxData.find((tx) => tx.txid === 'swap-serialized');
-    expect(serialized?.asset).toBe('NEO');
-    expect(serialized?.amountRaw).toBe('2');
+    expect(serialized?.asset).toBe('0xtokenhash');
+    expect(serialized?.amountRaw).toBe('5');
     expect(serialized?.from).toBe('0xsendera');
     expect(serialized?.to).toBe('0xreceivera');
     expect(serialized?.method).toBe('swap');
@@ -921,9 +725,32 @@ describe('IngestionService', () => {
 
     const stat = prisma.dailyStatData[new Date(Date.UTC(2024, 4, 5)).toISOString()];
     expect(stat.totalTxCount).toBe(2);
-    expect(stat.swapsCount).toBe(1);
-    expect(stat.transfersCount).toBe(1);
+    expect(stat.transfersCount).toBe(2);
     expect(stat.blockCount).toBe(2);
+  });
+
+  it('repairs both UTC days when an ingestion window crosses midnight', async () => {
+    const neoClient = {
+      fetchTransactionsForDay: jest
+        .fn<
+          ReturnType<NeoClient['fetchTransactionsForDay']>,
+          Parameters<NeoClient['fetchTransactionsForDay']>
+        >()
+        .mockResolvedValue({
+          transactions: [],
+        }),
+    };
+    const service = new IngestionService(neoClient, new FakePrismaService(), new ConfigService());
+
+    await service.ingestWindow(
+      new Date('2026-03-01T23:55:00.000Z'),
+      new Date('2026-03-02T00:05:00.000Z'),
+    );
+
+    expect(neoClient.fetchTransactionsForDay.mock.calls).toEqual([
+      ['2026-03-01', undefined],
+      ['2026-03-02', undefined],
+    ]);
   });
 
   it('supports range ingestion with paginated range API', async () => {
@@ -1001,6 +828,46 @@ describe('IngestionService', () => {
     const stat = prisma.dailyStatData[new Date(Date.UTC(2024, 4, 6)).toISOString()];
     expect(stat.totalTxCount).toBe(2);
     expect(stat.blockCount).toBe(2);
+  });
+
+  it('preserves the previous day on page failure and counts overlapping pages once on retry', async () => {
+    const date = '2024-05-07';
+    const timestamp = date + 'T10:00:00Z';
+    const original = { txid: 'original', timestamp, raw: {} };
+    const replacement = {
+      txid: 'replacement',
+      timestamp,
+      transfers: [{ from: 'a', to: 'b', asset: 'NEO', amount: '3' }],
+      raw: {},
+    };
+    const neoClient: NeoClient = {
+      fetchTransactionsForDay: async () => ({ transactions: [original] }),
+    };
+    const prisma = new FakePrismaService();
+    const service = new IngestionService(neoClient, prisma, new ConfigService());
+    Object.defineProperty(service, 'txBatchSize', { value: 1 });
+    await service.ingestDay(date);
+
+    const page = { transactions: [replacement], nextCursor: 'second' };
+    jest
+      .spyOn(neoClient, 'fetchTransactionsForDay')
+      .mockResolvedValueOnce(page)
+      .mockRejectedValueOnce(new Error('Dora unavailable'))
+      .mockResolvedValueOnce(page)
+      .mockResolvedValueOnce({ transactions: [replacement] });
+
+    await expect(service.rebuildDay(date)).rejects.toThrow('Dora unavailable');
+    expect(prisma.dailyTxData).toMatchObject([{ txid: 'original' }]);
+    expect(await service.isDayIngested(date)).toBe(true);
+
+    await service.rebuildDay(date);
+    expect(prisma.dailyTxData).toMatchObject([{ txid: 'replacement' }]);
+    expect(prisma.dailyTransferData).toHaveLength(1);
+    expect(prisma.dailyStatData[new Date(date).toISOString()]).toMatchObject({
+      totalTxCount: 1,
+      totalTransfers: 1,
+      neoVolumeRaw: '3',
+    });
   });
 
   it('checks existing day status and rebuilds by re-ingesting', async () => {

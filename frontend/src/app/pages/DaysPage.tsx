@@ -41,7 +41,6 @@ export const DaysPage: React.FC = () => {
             <tr>
               <th>Date</th>
               <th>Total txs</th>
-              <th>Swaps</th>
               <th>Oracle (subset)</th>
               <th>Transfers</th>
               <th>Gas claims</th>
@@ -56,7 +55,6 @@ export const DaysPage: React.FC = () => {
                   <a href={`/day/${stat.dateLabel}`}>{stat.dateLabel}</a>
                 </td>
                 <td>{stat.totalTxCountLabel}</td>
-                <td>{stat.swapsCountLabel}</td>
                 <td>{stat.oracleCountLabel}</td>
                 <td>{stat.transfersCountLabel}</td>
                 <td>{stat.gasClaimsCountLabel}</td>

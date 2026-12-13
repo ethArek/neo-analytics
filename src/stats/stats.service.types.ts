@@ -32,24 +32,6 @@ export type UniqueAddressStats = {
   uniqueAddresses: number;
 };
 
-export type SwapUsdCoverage = {
-  swapCount: number;
-  pricedSwapCount: number;
-  missingSwapCount: number;
-};
-
-export type SwapAssetStat = {
-  asset: string;
-  swapCount: number;
-  totalUsdValue: string;
-  averageUsdValue: string;
-};
-
-export type SwapAssetActivity = {
-  date: Date;
-  asset: string;
-};
-
 export type AssetTransactionTypeCount = {
   type: TxType;
   txCount: number;
@@ -67,20 +49,15 @@ export type AssetRecentTransaction = {
 
 export type DailyStatRow = Awaited<ReturnType<PrismaService['dailyStat']['findMany']>>[number];
 
-export type DailyStatWithBigInt = Omit<
-  DailyStatRow,
-  'neoVolumeRaw' | 'gasVolumeRaw' | 'swapsUsdValue'
-> & {
+export type DailyStatWithBigInt = Omit<DailyStatRow, 'neoVolumeRaw' | 'gasVolumeRaw'> & {
   neoVolumeRaw: bigint;
   gasVolumeRaw: bigint;
-  swapsUsdValue: string;
 };
 
 export type DailyTxRow = Awaited<ReturnType<PrismaService['dailyTx']['findMany']>>[number];
 
-export type DailyTxWithBigInt = Omit<DailyTxRow, 'amountRaw' | 'swapUsdValue'> & {
+export type DailyTxWithBigInt = Omit<DailyTxRow, 'amountRaw'> & {
   amountRaw: bigint | null;
-  swapUsdValue: string | null;
 };
 
 export type DailyAssetStatRow = Awaited<

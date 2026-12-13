@@ -4,7 +4,7 @@ import type { Request, Response } from 'express';
 import { isValidIsoDate, yesterdayInTimeZone } from '../ingestion/date-utils';
 import { IngestionBusyError, IngestionService } from '../ingestion/ingestion.service';
 import { renderReactPage } from '../web/react-view';
-import { TokenPerformanceService } from '../web/token-performance.service';
+import { MarketPricesService } from '../web/market-prices.service';
 import { SESSION_COOKIE, SESSION_COOKIE_PATH, SESSION_MAX_AGE } from './admin.constants';
 import { AdminService } from './admin.service';
 
@@ -14,8 +14,8 @@ export class AdminController {
   constructor(
     @Inject(AdminService) private readonly adminService: AdminService,
     @Inject(IngestionService) private readonly ingestionService: IngestionService,
-    @Inject(TokenPerformanceService)
-    private readonly tokenPerformanceService: TokenPerformanceService,
+    @Inject(MarketPricesService)
+    private readonly marketPricesService: MarketPricesService,
   ) {}
 
   @Get()
@@ -226,7 +226,7 @@ export class AdminController {
     message?: string;
     error?: string;
   }) {
-    const marketPrices = await this.tokenPerformanceService.getMarketPrices();
+    const marketPrices = await this.marketPricesService.getMarketPrices();
 
     return renderReactPage({
       title: 'Admin console · Neo Analytics',
@@ -239,7 +239,7 @@ export class AdminController {
   }
 
   private async renderAdminLoginPage(data: { email?: string; error?: string }) {
-    const marketPrices = await this.tokenPerformanceService.getMarketPrices();
+    const marketPrices = await this.marketPricesService.getMarketPrices();
 
     return renderReactPage({
       title: 'Admin login · Neo Analytics',

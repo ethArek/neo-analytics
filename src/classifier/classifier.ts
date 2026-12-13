@@ -1,9 +1,8 @@
 import { normalizeHash } from '../common/hash.utils';
 import type { NeoTransaction } from '../neo-client/neo-client.interface';
-import type { ClassifiedResult, ClassifierConfig } from './classifier.types';
+import type { ClassifiedResult } from './classifier.types';
 
 export enum ClassifiedType {
-  SWAP = 'SWAP',
   ORACLE = 'ORACLE',
   NORMAL_TRANSFER = 'NORMAL_TRANSFER',
   GAS_CLAIM = 'GAS_CLAIM',
@@ -12,40 +11,17 @@ export enum ClassifiedType {
 
 const normalize = (value?: string) => value?.trim().toLowerCase() ?? '';
 
-export const defaultSwapMethods = [
-  'swap',
-  'swaptoken',
-  'swaptokens',
-  'swapexacttokens',
-  'swaptokensforexacttokens',
-  'swapexacttokensfortokens',
-];
-
-export const defaultSwapContracts = [
-  '0xec268e9c642b7d09d10fe658bcb1cc63c0895d4d',
-  '0xca2d20610d7982ebe0bed124ee7e9b2d580a6efc',
-  '0x3244fcadcccff190c329f7b3083e4da2af60fbce',
-  '0xde3a4b093abbd07e9a69cdec88a54d9a1fe14975',
-];
-
 export const defaultOracleContracts = [
   '0x017520f068fd602082fe5572596185e62a4ad991',
   '0x03013f49c42a14546c8bbe58f9d434c3517fccab',
 ];
 
-const swapContractAllowlist = new Set(
-  defaultSwapContracts.map((contract) => normalizeHash(contract)),
-);
 const oracleContractAllowlist = new Set(
   defaultOracleContracts.map((contract) => normalizeHash(contract)),
 );
 
 const isRecord = (value: unknown): value is Record<string, unknown> => {
   return typeof value === 'object' && value !== null;
-};
-
-const isAllowlistedSwapContract = (contract?: string): boolean => {
-  return swapContractAllowlist.has(normalizeHash(contract));
 };
 
 const isAllowlistedOracleContract = (contract?: string): boolean => {
@@ -104,53 +80,6 @@ const getNotifications = (applicationLog: Record<string, unknown>): Record<strin
   return notifications;
 };
 
-const getSwapContractNotification = (raw: Record<string, unknown>): string | null => {
-  const applicationLog = raw.applicationLog;
-  if (!isRecord(applicationLog)) {
-    return null;
-  }
-
-  const notifications = getNotifications(applicationLog);
-  for (const notification of notifications) {
-    const contract = notification.contract;
-    if (typeof contract !== 'string') {
-      continue;
-    }
-
-    if (isAllowlistedSwapContract(contract)) {
-      return contract;
-    }
-  }
-
-  return null;
-};
-
-const getDexNotificationName = (raw: Record<string, unknown>): string | null => {
-  const applicationLog = raw.applicationLog;
-  if (!isRecord(applicationLog)) {
-    return null;
-  }
-
-  const notifications = getNotifications(applicationLog);
-  for (const notification of notifications) {
-    const eventName = getNotificationEventName(notification);
-    if (!eventName) {
-      continue;
-    }
-
-    const normalized = normalize(eventName);
-    if (
-      normalized === 'swapped' ||
-      normalized === 'orderupdated' ||
-      normalized === 'orderupserted'
-    ) {
-      return eventName;
-    }
-  }
-
-  return null;
-};
-
 const isOracleNotificationName = (eventName: string): boolean => {
   const normalized = normalize(eventName);
   if (normalized === 'feedupdated') {
@@ -190,68 +119,20 @@ const getOracleNotification = (
   return null;
 };
 
-export const classifyTransaction = (
-  tx: NeoTransaction,
-  config: ClassifierConfig,
-): ClassifiedResult => {
+export const classifyTransaction = (tx: NeoTransaction): ClassifiedResult => {
   const invocation = tx.invocation;
   const transfers = tx.transfers ?? [];
   const raw = tx.raw;
 
-  if (isAllowlistedSwapContract(invocation?.contract)) {
-    return {
-      type: ClassifiedType.SWAP,
-      from: transfers[0]?.from,
-      to: transfers[0]?.to,
-      reason: `Detected swap: called known swap contract (${invocation?.contract}).`,
-    };
-  }
-
-  if (invocation) {
-    const method = normalize(invocation.method);
-    const allowlist = new Set(config.swapMethodAllowlist.map(normalize));
-    const isSwapMethod = allowlist.has(method);
-
-    if (isSwapMethod && transfers.length >= 2) {
-      return {
-        type: ClassifiedType.SWAP,
-        from: transfers[0]?.from,
-        to: transfers[0]?.to,
-        reason: 'Detected swap: multiple transfers with swap method invocation.',
-      };
-    }
-  }
-
   if (isAllowlistedOracleContract(invocation?.contract)) {
     return {
       type: ClassifiedType.ORACLE,
-      from: transfers[0]?.from,
-      to: transfers[0]?.to,
+      transfer: transfers[0],
       reason: `Detected oracle transaction: called known oracle contract (${invocation?.contract}).`,
     };
   }
 
   if (isRecord(raw)) {
-    const swapContract = getSwapContractNotification(raw);
-    if (swapContract) {
-      return {
-        type: ClassifiedType.SWAP,
-        from: transfers[0]?.from,
-        to: transfers[0]?.to,
-        reason: `Detected swap: notification from known swap contract (${swapContract}).`,
-      };
-    }
-
-    const dexNotification = getDexNotificationName(raw);
-    if (dexNotification) {
-      return {
-        type: ClassifiedType.SWAP,
-        from: transfers[0]?.from,
-        to: transfers[0]?.to,
-        reason: `Detected swap: dex notification (${dexNotification}).`,
-      };
-    }
-
     const oracleNotification = getOracleNotification(raw);
     if (oracleNotification) {
       const eventLabel = oracleNotification.eventName
@@ -263,8 +144,7 @@ export const classifyTransaction = (
 
       return {
         type: ClassifiedType.ORACLE,
-        from: transfers[0]?.from,
-        to: transfers[0]?.to,
+        transfer: transfers[0],
         reason: `Detected oracle transaction: ${eventLabel}${contractLabel}.`,
       };
     }
@@ -274,13 +154,12 @@ export const classifyTransaction = (
   // - GAS transfer with no 'from' address (or undefined/null)
   // - This pattern indicates GAS being distributed from the system
   const gasClaimTransfer = transfers.find(
-    (transfer) => transfer.asset === 'GAS' && (!transfer.from || transfer.from.trim() === ''),
+    (transfer) => transfer.asset === 'GAS' && !transfer.from?.trim() && transfer.to?.trim(),
   );
-  if (gasClaimTransfer?.to) {
+  if (gasClaimTransfer) {
     return {
       type: ClassifiedType.GAS_CLAIM,
-      from: gasClaimTransfer.from,
-      to: gasClaimTransfer.to,
+      transfer: gasClaimTransfer,
       reason: 'Detected GAS claim: GAS transfer with no from address.',
     };
   }
@@ -294,31 +173,28 @@ export const classifyTransaction = (
     if (from && to && normalize(from) === normalize(to)) {
       return {
         type: ClassifiedType.IGNORED,
-        from,
-        to,
-        reason: 'Self-transfer excluded from totals.',
+        transfer: primaryTransfer,
+        reason: 'Self-transfer counted as Other.',
       };
     }
 
     if (amount !== undefined && amount <= 0) {
       return {
         type: ClassifiedType.IGNORED,
-        from,
-        to,
+        transfer: primaryTransfer,
         reason: 'Zero-amount transfer ignored.',
       };
     }
 
     return {
       type: ClassifiedType.NORMAL_TRANSFER,
-      from,
-      to,
+      transfer: primaryTransfer,
       reason: 'Transfer matched.',
     };
   }
 
   return {
     type: ClassifiedType.IGNORED,
-    reason: 'No matching swap, oracle, gas claim, or transfer.',
+    reason: 'No matching oracle, gas claim, or transfer.',
   };
 };

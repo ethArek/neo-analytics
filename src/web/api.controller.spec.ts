@@ -9,12 +9,10 @@ class StatsServiceStub {
         {
           date: new Date('2026-03-01T00:00:00.000Z'),
           totalTxCount: 10,
-          swapsCount: 2,
-          swapsUsdValue: '12.34000000',
           oracleCount: 1,
           transfersCount: 3,
           gasClaimsCount: 4,
-          othersCount: 1,
+          othersCount: 2,
           realUsageTotal: 6,
           totalTransfers: 5,
           uniqueSenders: 2,
@@ -47,13 +45,6 @@ class IngestionServiceStub {
   async rebuildDay(_date: string): Promise<void> {}
 
   async ingestWindow(_start: Date, _end: Date): Promise<void> {}
-
-  async backfillSwapUsdValues(
-    _from: string,
-    _to?: string,
-  ): Promise<{ days: number; transactions: number; to: string | null }> {
-    return { days: 0, transactions: 0, to: null };
-  }
 }
 
 class NeoXHistoryServiceStub {
@@ -118,56 +109,6 @@ describe('ApiController', () => {
     await expect(controller.summary('2026-02-30', '2026-03-01')).rejects.toThrow(
       'Invalid "from" date. Expected YYYY-MM-DD.',
     );
-  });
-
-  it('rejects swap usd backfill when unauthorized', async () => {
-    const controller = Reflect.construct(ApiController, [
-      new StatsServiceStub(),
-      new IngestionServiceStub(),
-      new NeoXHistoryServiceStub(),
-      new ConfigService({
-        app: {
-          adminToken: 'secret',
-        },
-      }),
-    ]) as ApiController;
-
-    const result = await controller.backfillSwapUsd('2026-03-01', undefined, 'wrong');
-
-    expect(result).toEqual({
-      status: 'error',
-      message: 'Unauthorized',
-    });
-  });
-
-  it('backfills swap usd values when authorized', async () => {
-    const ingestionService = new IngestionServiceStub();
-    const controller = Reflect.construct(ApiController, [
-      new StatsServiceStub(),
-      ingestionService,
-      new NeoXHistoryServiceStub(),
-      new ConfigService({
-        app: {
-          adminToken: 'secret',
-        },
-      }),
-    ]) as ApiController;
-    const backfillSpy = jest.spyOn(ingestionService, 'backfillSwapUsdValues').mockResolvedValue({
-      days: 2,
-      transactions: 3,
-      to: '2026-03-02',
-    });
-
-    const result = await controller.backfillSwapUsd('2026-03-01', '2026-03-05', 'secret');
-
-    expect(backfillSpy).toHaveBeenCalledWith('2026-03-01', '2026-03-05');
-    expect(result).toEqual({
-      status: 'ok',
-      from: '2026-03-01',
-      to: '2026-03-02',
-      days: 2,
-      transactions: 3,
-    });
   });
 
   it('rejects manual ingestion when unauthorized', async () => {

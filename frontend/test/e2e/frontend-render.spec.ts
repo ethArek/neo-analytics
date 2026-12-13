@@ -6,7 +6,6 @@ import type {
   DashboardData,
   DayData,
   DaysData,
-  DefiData,
   NeoXData,
 } from '../../src/app/types';
 import type { PageSeed } from './frontend-render.types';
@@ -58,108 +57,6 @@ const dashboardSeed: PageSeed<DashboardData> = {
         volumeLabel: '900.1234',
       },
     ],
-  },
-};
-
-const defiSeed: PageSeed<DefiData> = {
-  page: 'defi',
-  data: {
-    nav: {
-      defi: true,
-    },
-    tokenPerformance: {
-      last24h: {
-        label: 'Last 24h',
-        gainers: [
-          {
-            symbol: 'FUSD',
-            detail: '$1.00',
-            changeLabel: '+0.15%',
-            tone: 'positive',
-          },
-        ],
-        losers: [
-          {
-            symbol: 'GAS',
-            detail: '$3.21',
-            changeLabel: '-1.10%',
-            tone: 'negative',
-          },
-        ],
-      },
-      last7d: {
-        label: 'Last 7 days',
-        gainers: [
-          {
-            symbol: 'NEO',
-            detail: '$12.34',
-            changeLabel: '+5.20%',
-            tone: 'positive',
-          },
-        ],
-        losers: [
-          {
-            symbol: 'WBTC',
-            detail: '$65,000.00',
-            changeLabel: '-2.30%',
-            tone: 'negative',
-          },
-        ],
-      },
-      last30d: {
-        label: 'Last 30 days',
-        gainers: [
-          {
-            symbol: 'bNEO',
-            detail: '$13.10',
-            changeLabel: '+12.00%',
-            tone: 'positive',
-          },
-        ],
-        losers: [
-          {
-            symbol: 'FLM',
-            detail: '$0.08',
-            changeLabel: '-9.20%',
-            tone: 'negative',
-          },
-        ],
-      },
-    },
-    onChainOverview: {
-      latestDayDexVolume: '$12,000.00',
-      latestDayLabel: '2026-03-10',
-      last7dDexVolume: '$45,123.90',
-      last7dLabel: '2026-03-04 to 2026-03-10',
-      recentVolumeNotice: 'Partial coverage',
-      trackedTvl: '$719,999.31',
-      stablecoinLiquidity: '$306,986.22',
-      stablecoinShare: '42.64%',
-      poolCount: '60',
-      pricedAssets: '10',
-      topLiquidityAssets: [
-        {
-          symbol: 'FUSD',
-          balanceLabel: '293,276.14',
-          usdValueLabel: '$272,479.53',
-          stablecoin: true,
-        },
-      ],
-    },
-    totals: {
-      estimatedSwapUsdValue: '$45,123.90',
-      swaps: '321',
-      averageSwapUsdValue: '$140.57',
-      coveredDays: '4',
-      requestedDays: '10',
-    },
-    chartData: {
-      labels: ['2026-03-07', '2026-03-08', '2026-03-09', '2026-03-10'],
-      series: {
-        swapUsdValue: [12000, 9800, 11123.9, 12200],
-        swaps: [80, 75, 82, 84],
-      },
-    },
   },
 };
 
@@ -244,7 +141,6 @@ const daysSeed: PageSeed<DaysData> = {
       {
         dateLabel: '2026-01-01',
         totalTxCountLabel: '1,200',
-        swapsCountLabel: '120',
         oracleCountLabel: '20',
         transfersCountLabel: '980',
         gasClaimsCountLabel: '70',
@@ -254,7 +150,6 @@ const daysSeed: PageSeed<DaysData> = {
       {
         dateLabel: '2026-01-02',
         totalTxCountLabel: '1,050',
-        swapsCountLabel: '100',
         oracleCountLabel: '15',
         transfersCountLabel: '830',
         gasClaimsCountLabel: '80',
@@ -298,12 +193,12 @@ const daySeed: PageSeed<DayData> = {
       {
         timestampLabel: '2026-01-02 02:10',
         shortTxid: '0xabc123',
-        type: 'swap',
+        type: 'Transfer',
         assetLabel: 'NEO',
         amountLabel: '120',
         from: 'Ncd3Vv...1Z',
         to: 'NfP4qQ...3N',
-        method: 'swap',
+        method: 'transfer',
       },
       {
         timestampLabel: '2026-01-02 04:32',
@@ -334,8 +229,8 @@ const assetSeed: PageSeed<AssetData> = {
     nav: {
       dashboard: true,
     },
-    assetLabel: 'FUSD',
-    assetId: '0xfusd',
+    assetLabel: 'GAS',
+    assetId: 'GAS',
     rangeLabel: '2026-03-01 to 2026-03-07',
     rangeFrom: '2026-03-01',
     rangeTo: '2026-03-07',
@@ -346,33 +241,19 @@ const assetSeed: PageSeed<AssetData> = {
       activeAddresses: '98',
       uniqueSenders: '52',
       uniqueReceivers: '63',
-      swapsCount: '82',
       transfersCount: '48',
-      otherCount: '10',
-      swapShare: '58.57%',
+      otherCount: '92',
       transferShare: '34.29%',
       oracleCount: '4',
       gasClaimsCount: '1',
-      ignoredCount: '5',
-    },
-    defiRelation: {
-      marketSymbol: 'FUSD',
-      currentPrice: '$1.00',
-      change24h: '+0.15%',
-      change7d: '-1.20%',
-      change30d: '-2.10%',
-      trackedLiquidityUsd: '$272,479.53',
-      trackedLiquidityBalance: '293,276.14',
-      stablecoin: true,
-      hasMarketPrice: true,
-      hasTrackedLiquidity: true,
+      ignoredCount: '87',
     },
     typeBreakdown: [
       {
-        key: 'SWAP',
-        label: 'Swap',
-        count: '82',
-        share: '58.57%',
+        key: 'IGNORED',
+        label: 'Other',
+        count: '87',
+        share: '62.14%',
       },
     ],
     dailyActivity: [
@@ -409,10 +290,10 @@ const assetSeed: PageSeed<AssetData> = {
         timestampLabel: '2026-03-07 12:30 UTC',
         dayLabel: '2026-03-07',
         dayHref: '/day/2026-03-07',
-        type: 'Swap',
+        type: 'Other',
         amountLabel: '1,000.00',
         transferCount: '2',
-        method: 'swapTokens',
+        method: 'transfer',
       },
     ],
   },
@@ -459,15 +340,6 @@ test.describe('frontend rendering', () => {
     await captureScreenshot(page, testInfo, 'dashboard.png');
   });
 
-  test('defi page renders boundary and table', async ({ page }, testInfo) => {
-    await seedAppPage(page, defiSeed);
-    await expect(page.getByRole('heading', { name: 'DeFi overview' })).toBeVisible();
-    await expect(page.getByText('On-chain liquidity and recent volume')).toBeVisible();
-    await expect(page.getByText('Partial coverage')).toBeVisible();
-    await expect(page.getByText('$12,000.00')).toBeVisible();
-    await captureScreenshot(page, testInfo, 'defi.png');
-  });
-
   test('neo x page renders explorer-backed overview and lists', async ({ page }, testInfo) => {
     await seedAppPage(page, neoXSeed);
     await expect(page.getByRole('heading', { name: 'Neo X overview' })).toBeVisible();
@@ -509,8 +381,8 @@ test.describe('frontend rendering', () => {
 
   test('asset page renders detail sections', async ({ page }, testInfo) => {
     await seedAppPage(page, assetSeed);
-    await expect(page.getByRole('heading', { name: 'FUSD' })).toBeVisible();
-    await expect(page.getByText('DeFi relation')).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'GAS' })).toBeVisible();
+    await expect(page.getByText('Active addresses', { exact: true })).toBeVisible();
     await expect(page.getByText('Recent transactions')).toBeVisible();
     await captureScreenshot(page, testInfo, 'asset.png');
   });
