@@ -6,6 +6,8 @@ import { fetchJsonWithTimeout } from '../common/fetch.utils';
 import { PrismaService } from '../common/prisma.service';
 import { formatDate } from './date-utils';
 
+const MAX_CLOCK_SKEW_MS = 60_000;
+
 type NeoFSStatus = {
   time?: unknown;
   objects?: { mainnet?: unknown };
@@ -41,7 +43,7 @@ export class NeoFSObjectStatsJob {
       }
 
       const observedAt = new Date(timestamp * 1000);
-      if (!(observedAt.getTime() > 0 && observedAt.getTime() <= Date.now())) {
+      if (!(observedAt.getTime() > 0 && observedAt.getTime() <= Date.now() + MAX_CLOCK_SKEW_MS)) {
         throw new Error('NeoFS Status did not provide a valid observation time');
       }
 

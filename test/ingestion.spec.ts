@@ -1,7 +1,7 @@
 import { Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { type DailyStat, type IngestionCursor, Prisma } from '@prisma/client';
-import { IngestionService } from '../src/ingestion/ingestion.service';
+import { IngestionBusyError, IngestionService } from '../src/ingestion/ingestion.service';
 import type {
   DailyAssetStatCreateRecord,
   DailyContractStatRecord,
@@ -272,6 +272,10 @@ class FakePrismaService implements IngestionPrismaClient {
 }
 
 describe('IngestionService', () => {
+  afterEach(() => {
+    jest.restoreAllMocks();
+  });
+
   it('ingests transactions and aggregates stats', async () => {
     const neoClient: NeoClient = {
       fetchTransactionsForDay: async () => ({
@@ -902,5 +906,62 @@ describe('IngestionService', () => {
 
     expect(prisma.dailyTxData).toHaveLength(1);
     expect(prisma.dailyTxData[0].txid).toBe('second-pass');
+  });
+
+  it('throws IngestionBusyError when a day lock is already active', async () => {
+    const neoClient: NeoClient = {
+      fetchTransactionsForDay: async () => ({ transactions: [] }),
+    };
+    const prisma = new FakePrismaService();
+    prisma.ingestionLockData['MainNet:2024-05-07'] = {
+      holder: 'other-worker',
+      expiresAt: new Date(Date.now() + 60_000),
+    };
+    const service = new IngestionService(
+      neoClient,
+      prisma,
+      new ConfigService({ app: { neoNetwork: 'MainNet' } }),
+    );
+
+    await expect(service.ingestDay('2024-05-07')).rejects.toThrow(IngestionBusyError);
+  });
+
+  it('aborts ingestion when Dora repeats a pagination cursor', async () => {
+    const neoClient: NeoClient = {
+      fetchTransactionsForDay: async () => ({
+        transactions: [],
+        nextCursor: 'stuck-cursor',
+      }),
+    };
+    const prisma = new FakePrismaService();
+    const service = new IngestionService(neoClient, prisma, new ConfigService());
+
+    await expect(service.ingestDay('2024-05-07')).rejects.toThrow(
+      'Repeated Dora cursor for 2024-05-07.',
+    );
+  });
+
+  it('preserves the original ingestion error when releasing the day lock fails', async () => {
+    const neoClient: NeoClient = {
+      fetchTransactionsForDay: async () => {
+        throw new Error('Dora request failed');
+      },
+    };
+    const prisma = new FakePrismaService();
+    const warnSpy = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+    const originalDeleteMany = prisma.ingestionLock.deleteMany;
+    prisma.ingestionLock.deleteMany = async (args) => {
+      if (args.where.holder) {
+        throw new Error('DB connection lost');
+      }
+
+      return originalDeleteMany(args);
+    };
+    const service = new IngestionService(neoClient, prisma, new ConfigService());
+
+    await expect(service.ingestDay('2024-05-07')).rejects.toThrow('Dora request failed');
+    expect(warnSpy).toHaveBeenCalledWith(
+      expect.stringContaining('Failed to release ingestion lock for 2024-05-07'),
+    );
   });
 });

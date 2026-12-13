@@ -1,6 +1,7 @@
 import { Inject, Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { TtlCache } from '../common/cache.utils';
+import { Prisma } from '@prisma/client';
+import { TtlMapCache } from '../common/cache.utils';
 import { getConfigUrl } from '../common/config.utils';
 import { fetchJsonWithTimeout } from '../common/fetch.utils';
 import type {
@@ -13,51 +14,54 @@ import type {
 const NEO_COIN_PAPRIKA_ID = 'neo-neo';
 const GAS_COIN_PAPRIKA_ID = 'gas-gas';
 const MARKET_PRICES_CACHE_TTL_MS = 60 * 1000;
+const MARKET_PRICES_ERROR_CACHE_TTL_MS = 10 * 1000;
 
 @Injectable()
 export class MarketPricesService {
   private readonly logger = new Logger(MarketPricesService.name);
   private readonly requestTimeoutMs = 8000;
-  private readonly marketPricesCache = new TtlCache<MarketPrices>();
+  private readonly marketPriceCache = new TtlMapCache<MarketPriceEntry>();
 
   constructor(@Inject(ConfigService) private readonly configService: ConfigService) {}
 
   async getMarketPrices(): Promise<MarketPrices> {
-    const cached = this.marketPricesCache.getValue();
-    if (cached !== null) {
-      return cached;
-    }
-
-    const existingPromise = this.marketPricesCache.getPromise();
-    if (existingPromise) {
-      return existingPromise;
-    }
-
-    const loader = this.loadMarketPrices();
-    this.marketPricesCache.setPromise(loader);
-
-    try {
-      const result = await loader;
-      this.marketPricesCache.set(result, MARKET_PRICES_CACHE_TTL_MS);
-
-      return result;
-    } finally {
-      this.marketPricesCache.setPromise(null);
-    }
-  }
-
-  private async loadMarketPrices(): Promise<MarketPrices> {
     const apiUrl = getConfigUrl(this.configService, 'app.coinPaprikaApiUrl');
     if (!apiUrl) {
       return this.emptyMarketPrices();
     }
 
     const [neo, gas] = await Promise.all([
-      this.loadMarketEntry(apiUrl, NEO_COIN_PAPRIKA_ID),
-      this.loadMarketEntry(apiUrl, GAS_COIN_PAPRIKA_ID),
+      this.getMarketEntry(apiUrl, NEO_COIN_PAPRIKA_ID),
+      this.getMarketEntry(apiUrl, GAS_COIN_PAPRIKA_ID),
     ]);
 
     return { neo, gas };
+  }
+
+  private async getMarketEntry(apiUrl: string, coinId: string): Promise<MarketPriceEntry> {
+    const cached = this.marketPriceCache.get(coinId);
+    if (cached !== null) {
+      return cached;
+    }
+
+    const existingPromise = this.marketPriceCache.getPromise(coinId);
+    if (existingPromise) {
+      return existingPromise;
+    }
+
+    const loader = this.loadMarketEntry(apiUrl, coinId);
+    this.marketPriceCache.setPromise(coinId, loader);
+
+    try {
+      const result = await loader;
+      const ttlMs =
+        result.price === null ? MARKET_PRICES_ERROR_CACHE_TTL_MS : MARKET_PRICES_CACHE_TTL_MS;
+      this.marketPriceCache.set(coinId, result, ttlMs);
+
+      return result;
+    } finally {
+      this.marketPriceCache.deletePromise(coinId);
+    }
   }
 
   private async loadMarketEntry(apiUrl: string, coinId: string): Promise<MarketPriceEntry> {
@@ -155,10 +159,23 @@ export class MarketPricesService {
     }).format(value);
   }
 
-  private formatPercent(value: number): string {
-    const sign = value > 0 ? '+' : '';
+  private roundPercent(value: number): number {
+    const rounded = new Prisma.Decimal(value)
+      .toDecimalPlaces(2, Prisma.Decimal.ROUND_HALF_UP)
+      .toNumber();
 
-    return `${sign}${value.toFixed(2)}%`;
+    return Object.is(rounded, -0) || rounded === 0 ? 0 : rounded;
+  }
+
+  private formatPercent(value: number): string {
+    const rounded = this.roundPercent(value);
+    if (rounded === 0) {
+      return '0.00%';
+    }
+
+    const sign = rounded > 0 ? '+' : '';
+
+    return `${sign}${rounded.toFixed(2)}%`;
   }
 
   private resolveTone(value: number | null): ChangeTone {
@@ -166,11 +183,12 @@ export class MarketPricesService {
       return 'neutral';
     }
 
-    if (value > 0) {
+    const rounded = this.roundPercent(value);
+    if (rounded > 0) {
       return 'positive';
     }
 
-    if (value < 0) {
+    if (rounded < 0) {
       return 'negative';
     }
 

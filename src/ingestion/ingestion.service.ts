@@ -643,14 +643,14 @@ export class IngestionService {
     state: BlockIndexState | undefined,
   ): number {
     if (blockRange) {
-      return blockRange.end - blockRange.start + 1;
+      return Math.max(0, blockRange.end - blockRange.start + 1);
     }
 
     if (!state || state.minBlockIndex === undefined || state.maxBlockIndex === undefined) {
       return 0;
     }
 
-    return state.maxBlockIndex - state.minBlockIndex + 1;
+    return Math.max(0, state.maxBlockIndex - state.minBlockIndex + 1);
   }
 
   private resolveTouchedDayLabels(start: Date, end: Date): string[] {
@@ -687,7 +687,12 @@ export class IngestionService {
     try {
       return await callback();
     } finally {
-      await this.releaseDayLock(lockKey, holder);
+      try {
+        await this.releaseDayLock(lockKey, holder);
+      } catch (error) {
+        const reason = error instanceof Error ? error.message : String(error);
+        this.logger.warn(`Failed to release ingestion lock for ${date} (${reason}).`);
+      }
     }
   }
 

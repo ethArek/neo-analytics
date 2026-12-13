@@ -182,4 +182,76 @@ describe('MarketPricesService', () => {
       },
     });
   });
+
+  it('caches tokens independently with a short TTL for failed responses', async () => {
+    const service = new MarketPricesService(new ConfigService({ app: { coinPaprikaApiUrl } }));
+    let now = 1_000_000;
+    jest.spyOn(Date, 'now').mockImplementation(() => now);
+    let gasAttempts = 0;
+    const fetchSpy = jest.spyOn(global, 'fetch').mockImplementation(async (input) => {
+      const url = input instanceof Request ? input.url : String(input);
+      if (url === `${coinPaprikaApiUrl}/tickers/neo-neo?quotes=USD`) {
+        return Response.json({ quotes: { USD: { price: 12.34, percent_change_24h: 1.25 } } });
+      }
+
+      gasAttempts += 1;
+      if (gasAttempts === 1) {
+        return new Response('unavailable', { status: 503 });
+      }
+
+      return Response.json({ quotes: { USD: { price: 3.21, percent_change_24h: -0.5 } } });
+    });
+
+    const first = await service.getMarketPrices();
+    expect(first.neo.price).toBe('$12.34');
+    expect(first.gas.price).toBeNull();
+    expect(fetchSpy).toHaveBeenCalledTimes(2);
+
+    now += 5_000;
+    const withinErrorTtl = await service.getMarketPrices();
+    expect(withinErrorTtl).toEqual(first);
+    expect(fetchSpy).toHaveBeenCalledTimes(2);
+
+    now += 5_000;
+    const recovered = await service.getMarketPrices();
+    expect(fetchSpy).toHaveBeenCalledTimes(3);
+    expect(recovered).toEqual({
+      neo: {
+        price: '$12.34',
+        change24h: '+1.25%',
+        tone: 'positive',
+      },
+      gas: {
+        price: '$3.21',
+        change24h: '-0.50%',
+        tone: 'negative',
+      },
+    });
+  });
+
+  it.each([
+    { percent: 0.004, expectedChange: '0.00%', expectedTone: 'neutral' },
+    { percent: -0.004, expectedChange: '0.00%', expectedTone: 'neutral' },
+    { percent: 0.005, expectedChange: '+0.01%', expectedTone: 'positive' },
+    { percent: -0.005, expectedChange: '-0.01%', expectedTone: 'negative' },
+    { percent: 1.005, expectedChange: '+1.01%', expectedTone: 'positive' },
+    { percent: -1.005, expectedChange: '-1.01%', expectedTone: 'negative' },
+    { percent: 1e-7, expectedChange: '0.00%', expectedTone: 'neutral' },
+  ])('rounds $percent symmetrically to $expectedChange ($expectedTone)', async ({
+    percent,
+    expectedChange,
+    expectedTone,
+  }) => {
+    const service = new MarketPricesService(new ConfigService({ app: { coinPaprikaApiUrl } }));
+    jest.spyOn(global, 'fetch').mockImplementation(async () => {
+      return Response.json({ quotes: { USD: { price: 10, percent_change_24h: percent } } });
+    });
+
+    const result = await service.getMarketPrices();
+    expect(result.neo).toEqual({
+      price: '$10.00',
+      change24h: expectedChange,
+      tone: expectedTone,
+    });
+  });
 });
