@@ -306,4 +306,59 @@ describe('NeoXHistoryService', () => {
     expect(prisma.rows).toHaveLength(2);
     expect(prisma.rows[1]?.txCount).toBe(222);
   });
+
+  it('attaches network snapshot to the latest closed chart day instead of duplicating it into today', async () => {
+    jest.useFakeTimers().setSystemTime(new Date('2026-12-14T19:50:00.000Z'));
+    const prisma = new PrismaServiceStub();
+    const neoXService = new NeoXServiceStub();
+    const networkStats: NeoXNetworkStats = {
+      averageBlockTimeMs: 9051,
+      averageGasPriceGwei: 52.94,
+      gasUsedToday: '83947679',
+      totalAddresses: 180447,
+      totalBlocks: 8596839,
+      totalTransactions: 763845,
+      transactionsToday: 768,
+    };
+    jest.spyOn(neoXService, 'getNetworkStats').mockResolvedValue(networkStats);
+    jest.spyOn(neoXService, 'getTransactionChart').mockResolvedValue([
+      {
+        date: '2026-12-12',
+        txCount: 723,
+      },
+      {
+        date: '2026-12-13',
+        txCount: 768,
+      },
+    ]);
+    const service = Reflect.construct(NeoXHistoryService, [
+      neoXService,
+      prisma,
+    ]) as NeoXHistoryService;
+
+    const result = await service.getDashboardHistory();
+
+    expect(result.transactionChart).toEqual([
+      {
+        date: '2026-12-12',
+        txCount: 723,
+      },
+      {
+        date: '2026-12-13',
+        txCount: 768,
+      },
+    ]);
+    expect(prisma.rows).toHaveLength(2);
+    expect(prisma.rows[1]).toEqual({
+      date: new Date('2026-12-13T00:00:00.000Z'),
+      txCount: 768,
+      transactionsToday: 768,
+      totalAddresses: 180447,
+      totalBlocks: 8596839,
+      totalTransactions: 763845,
+      averageBlockTimeMs: 9051,
+      averageGasPriceGwei: 52.94,
+      gasUsedToday: '83947679',
+    });
+  });
 });

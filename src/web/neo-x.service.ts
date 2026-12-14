@@ -4,6 +4,7 @@ import { TtlCache } from '../common/cache.utils';
 import { getConfigUrl } from '../common/config.utils';
 import { fetchWithTimeout } from '../common/fetch.utils';
 import { normalizeHash } from '../common/normalize.utils';
+import { normalizeIsoDate } from '../ingestion/date-utils';
 import type {
   NeoXAddressInfo,
   NeoXNetworkStats,
@@ -239,8 +240,8 @@ export class NeoXService {
 
     for (const item of points) {
       const row = this.asRecord(item);
-      const date = this.parseString(row?.date);
-      const txCount = this.parseInteger(row?.txCount ?? row?.tx_count);
+      const date = normalizeIsoDate(this.parseString(row?.date));
+      const txCount = this.parseInteger(row?.txCount ?? row?.transactions_count ?? row?.tx_count);
       if (!date || txCount === null) {
         continue;
       }
@@ -281,7 +282,7 @@ export class NeoXService {
 
         return {
           date: row?.date,
-          txCount: row?.tx_count,
+          txCount: row?.transactions_count ?? row?.tx_count,
         };
       }),
     );
@@ -302,9 +303,12 @@ export class NeoXService {
       }
 
       const fee = this.asRecord(row?.fee);
-      const txTypes = Array.isArray(row?.tx_types)
-        ? row.tx_types.filter((value): value is string => typeof value === 'string')
-        : [];
+      const rawTxTypes = Array.isArray(row?.transaction_types)
+        ? row.transaction_types
+        : Array.isArray(row?.tx_types)
+          ? row.tx_types
+          : [];
+      const txTypes = rawTxTypes.filter((value): value is string => typeof value === 'string');
       transactions.push({
         hash: normalizeHash(hash),
         timestamp,
@@ -329,7 +333,7 @@ export class NeoXService {
 
     for (const item of items) {
       const row = this.asRecord(item);
-      const address = this.parseString(row?.address);
+      const address = this.parseString(row?.address_hash ?? row?.address);
       const symbol = this.parseString(row?.symbol);
       const name = this.parseString(row?.name);
       if (!address || !symbol || !name) {
@@ -343,7 +347,7 @@ export class NeoXService {
         address: normalizeHash(address),
         symbol,
         name,
-        holders: this.parseInteger(row?.holders),
+        holders: this.parseInteger(row?.holders_count ?? row?.holders),
         totalSupply: this.parseString(row?.total_supply),
         decimals: this.parseInteger(row?.decimals),
         type: this.parseString(row?.type),

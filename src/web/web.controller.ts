@@ -260,7 +260,7 @@ export class WebController {
     );
     const chartData =
       filteredTransactionChart.length > 0
-        ? this.buildNeoXChartData(filteredTransactionChart)
+        ? this.buildNeoXChartData(filteredTransactionChart, transactionChart)
         : null;
     const rangeFrom = range.requestedFrom ?? neoXRangeFrom ?? '';
     const rangeTo = range.requestedTo ?? neoXRangeTo ?? rangeFrom;
@@ -675,7 +675,9 @@ export class WebController {
     latestAvailableDay: string,
   ) {
     const totalTransactions = points.reduce((total, point) => total + point.txCount, 0);
-    const coveredDays = countInclusiveDays(rangeFrom, rangeTo);
+    const coveredDays = points.length;
+    const selectedDays = countInclusiveDays(rangeFrom, rangeTo);
+    const hasMissingDays = coveredDays > 0 && selectedDays > coveredDays;
     const averageTransactions =
       coveredDays > 0 ? Math.round((totalTransactions / coveredDays) * 100) / 100 : null;
     const peakDay = points.reduce<{ date: string; txCount: number } | null>((current, point) => {
@@ -692,7 +694,9 @@ export class WebController {
         value: points.length > 0 ? formatNumber(totalTransactions) : '-',
         detail:
           coveredDays > 0
-            ? `${formatNumber(coveredDays)} day${coveredDays === 1 ? '' : 's'} covered`
+            ? hasMissingDays
+              ? `${formatNumber(coveredDays)} of ${formatNumber(selectedDays)} days covered`
+              : `${formatNumber(coveredDays)} day${coveredDays === 1 ? '' : 's'} covered`
             : 'No transaction history for this range',
         accent: true,
       },
@@ -702,7 +706,9 @@ export class WebController {
           averageTransactions === null ? '-' : this.formatNeoXCompactNumber(averageTransactions),
         detail:
           coveredDays > 0
-            ? `Across ${formatNumber(coveredDays)} selected day${coveredDays === 1 ? '' : 's'}`
+            ? hasMissingDays
+              ? `Across ${formatNumber(coveredDays)} covered day${coveredDays === 1 ? '' : 's'}`
+              : `Across ${formatNumber(coveredDays)} selected day${coveredDays === 1 ? '' : 's'}`
             : 'Waiting for range activity',
       },
       {
@@ -752,15 +758,26 @@ export class WebController {
     ];
   }
 
-  private buildNeoXChartData(points: Array<{ date: string; txCount: number }>) {
+  private buildNeoXChartData(
+    points: Array<{ date: string; txCount: number }>,
+    allPoints: Array<{ date: string; txCount: number }> = points,
+  ) {
     const labels = points.map((point) => point.date);
     const transactions = points.map((point) => point.txCount);
-    const rollingAverage = transactions.map((_, index) => {
-      const start = Math.max(0, index - 6);
-      const window = transactions.slice(start, index + 1);
-      const sum = window.reduce((total, value) => total + value, 0);
+    const txCountByDate = new Map(allPoints.map((point) => [point.date, point.txCount]));
+    const rollingAverage = points.map((point) => {
+      let sum = 0;
+      let count = 0;
+      for (let offset = 6; offset >= 0; offset -= 1) {
+        const windowDate = this.shiftIsoDate(point.date, -offset);
+        const windowValue = txCountByDate.get(windowDate);
+        if (windowValue !== undefined) {
+          sum += windowValue;
+          count += 1;
+        }
+      }
 
-      return Math.round(sum / window.length);
+      return count > 0 ? Math.round(sum / count) : 0;
     });
     let runningTotal = 0;
     const cumulativeTransactions = transactions.map((value) => {
@@ -932,7 +949,7 @@ export class WebController {
     try {
       const raw = formatUnits(BigInt(value), 18);
 
-      return this.formatNeoXDecimalString(raw, 6);
+      return `${this.formatNeoXDecimalString(raw, 6)} GAS`;
     } catch (_error) {
       return value;
     }
