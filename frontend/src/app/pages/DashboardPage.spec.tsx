@@ -12,7 +12,6 @@ describe('DashboardPage', () => {
   const chartData: DashboardChartData = {
     labels: ['2024-01-01'],
     series: {
-      swaps: [1],
       oracle: [2],
       transfers: [2],
       gasClaims: [3],

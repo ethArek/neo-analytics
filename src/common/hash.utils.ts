@@ -1,1 +1,1 @@
-export { isStablecoinSymbol, normalizeHash, normalizeSymbol } from './normalize.utils';
+export { normalizeHash } from './normalize.utils';

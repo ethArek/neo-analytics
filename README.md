@@ -1,19 +1,19 @@
 # Neo Analytics
 
-Neo Analytics is a NestJS + React (Vite) dashboard that tracks Neo N3 daily activity and classifies transactions into swaps, oracle transactions, gas claims, transfers, or ignored (self/zero). It provides a public-facing dashboard, a JSON API for analytics, and admin endpoints for running ingestion jobs.
+Neo Analytics is a NestJS + React (Vite) dashboard that tracks Neo N3 daily activity and classifies transactions into oracle transactions, gas claims, transfers, and other transactions. It provides a public-facing dashboard, a JSON API for analytics, and admin endpoints for running ingestion jobs.
 
 ## Project overview
 
 - **Data ingestion**: Pulls Neo N3 block data via Dora REST API, extracts NEP-17 transfer activity, and stores per-transaction/per-transfer records plus daily aggregates in PostgreSQL (via Prisma).
 - **Scheduling**: A daily cron runs at `01:10 Europe/Warsaw` to ingest the previous UTC day, and an hourly retry checks whether the latest day is still missing.
-- **Classification**: Deterministic rules classify transactions into swaps, oracle transactions, gas claims, transfers, or ignored (self/zero), using swap method allowlists, known swap contracts, oracle/data-feed notifications, and DEX notifications.
+- **Classification** uses known oracle contracts and notifications, GAS claim patterns, and transfer data to categorize transactions.
 - **Presentation**: NestJS renders the HTML shell + page data, React (Vite) hydrates the UI, and a JSON API exposes analytics for external consumers.
 
 ## Metric definitions
 
 - **Transactions excluding GAS claims**: `total transactions - GAS claims`
 - **Oracle transactions**: Detected oracle/data-feed traffic, included in total transactions and transactions excluding GAS claims, and tracked separately from transfers and ignored transactions
-- **Others**: Ignored transactions only (currently self-transfers and zero-amount transfers)
+- **Others**: Transactions left outside the oracle, GAS claim, and transfer categories, including self-transfers and zero-amount transfers
 
 ## Architecture
 
@@ -22,7 +22,6 @@ flowchart LR
   subgraph "External Services"
     Dora["Dora REST API"]
     CoinPaprika["Coinpaprika API"]
-    Flamingo["Flamingo price API"]
   end
 
   subgraph "NestJS Application"
@@ -31,8 +30,7 @@ flowchart LR
     Ingest["IngestionService"]
     Classifier["Transaction classifier"]
     Stats["StatsService"]
-    TokenSvc["TokenPerformanceService"]
-    Liquidity["DefiLiquidityService"]
+    MarketPrices["MarketPricesService"]
     Web["WebController"]
     Admin["AdminController"]
     API["ApiController"]
@@ -56,23 +54,17 @@ flowchart LR
   Common --> NeoClient
   Common --> Ingest
   Common --> Stats
-  Common --> TokenSvc
-  Common --> Liquidity
-  CoinPaprika -->|latest NEO/GAS navbar prices| TokenSvc
-  Flamingo -->|token performance windows| TokenSvc
-  Flamingo -->|tracked liquidity pricing| Liquidity
-  Flamingo -->|historical swap USD pricing| Ingest
-  TokenSvc --> Web
-  TokenSvc --> Admin
-  Liquidity --> Web
+  Common --> MarketPrices
+  CoinPaprika -->|latest NEO/GAS navbar prices| MarketPrices
+  MarketPrices --> Web
+  MarketPrices --> Admin
   Web -->|HTML shell + window.__PAGE_DATA__| UI
   Admin -->|HTML shell + window.__PAGE_DATA__| UI
   API -->|JSON| Consumers
 ```
 
 Public and admin pages are server-rendered by NestJS and hydrated from `window.__PAGE_DATA__`. The
-latest NEO/GAS navbar ticker comes from Coinpaprika, while Flamingo is still used for DeFi token
-performance windows, tracked liquidity pricing, and historical swap USD pricing.
+latest NEO/GAS navbar ticker comes from CoinPaprika.
 
 ## Requirements
 
@@ -86,13 +78,10 @@ NEO_DATABASE_URL="postgresql://user:password@localhost:5432/neo_usage"
 NEO_NETWORK=MainNet
 DORA_API_URL="https://api.coz.io"
 COINPAPRIKA_API_URL="https://api.coinpaprika.com/v1"
-FLAMINGO_PRICE_API_URL="https://neo-api.b-cdn.net/flamingo/live-data/prices/latest"
-DEFI_METRICS_AVAILABLE_FROM="2026-03-07"
 ADMIN_TOKEN="change-me"
 ```
 
-`COINPAPRIKA_API_URL` is used for the latest NEO/GAS prices shown at the top of pages. `FLAMINGO_PRICE_API_URL`
-is still used for token performance windows and historical swap USD pricing.
+`COINPAPRIKA_API_URL` is used for the latest NEO/GAS prices shown at the top of pages.
 
 ## Setup
 
@@ -136,16 +125,14 @@ npm run dev:client
 ```
 
 Visit http://localhost:3000/dashboard to see the dashboard.
-The separate DeFi metrics page is available at http://localhost:3000/defi.
 The FAQ is available at http://localhost:3000/faq.
 Swagger docs are available at http://localhost:3000/api/docs (stats endpoints only).
 
-The dashboard and DeFi page support date range filters via `?from=YYYY-MM-DD&to=YYYY-MM-DD`.
-The DeFi page intentionally starts at `DEFI_METRICS_AVAILABLE_FROM` and does not backfill earlier periods.
+The dashboard supports date range filters via `?from=YYYY-MM-DD&to=YYYY-MM-DD`.
 
 ## CSV export
 
-Export the same Dora-fetched transactions used by the swap/oracle/transfer/gas-claim classifier for a UTC day:
+Export the same Dora-fetched transactions used by the transaction classifier for a UTC day:
 
 ```bash
 npm run export:dora-csv -- 2026-02-18
@@ -159,7 +146,7 @@ The exporter:
 - classifies them with the same rules as ingestion
 - writes a CSV to `exports/dora-transactions-YYYY-MM-DD.csv` by default
 - prints progress while scanning blocks so long full-day runs are visible in the terminal
-- prints a final type summary for `SWAP`, `ORACLE`, `TRANSFER`, `GAS_CLAIM`, and `IGNORED`
+- prints a final type summary for `ORACLE`, `TRANSFER`, `GAS_CLAIM`, and `IGNORED`
 
 You can override the output path with `--out path/to/file.csv`.
 
@@ -207,11 +194,6 @@ set `VITE_DEV_SERVER_URL` to point at the host URL so the server renders the cor
 
 Classification is handled in `src/classifier/classifier.ts` and is deterministic.
 
-- **Swap**
-  - A transaction is classified as a swap if any of these match:
-    1. Invocation targets a known swap contract allowlist.
-    2. Invocation method is in the swap method allowlist (e.g. `swap`, `swapToken`, `swapTokens`, `swapExactTokens`, `swapTokensForExactTokens`, `swapExactTokensForTokens`) **and** there are 2+ transfers.
-    3. Application log notifications include a known swap contract or DEX-style event names (e.g. `Swapped`, `OrderUpdated`, `OrderUpserted`).
 - **Gas claim**
   - Gas claims are detected based on transaction data: GAS transfers with no `from` address (or an empty `from` field).
   - This pattern indicates GAS being distributed from the system to a user, which is characteristic of gas claim operations in Neo N3.
@@ -220,12 +202,17 @@ Classification is handled in `src/classifier/classifier.ts` and is deterministic
   - Oracle transactions are detected from known oracle/data-feed contracts and oracle-style notifications (for example `FeedUpdated`, `OracleRequested`, and `OracleFulfilled`).
   - These transactions are tracked separately from transfers so contract maintenance traffic does not look like user transfer activity.
 - **Transfer**
-  - Transfers that are not swaps, oracle transactions, or gas claims and are not filtered out as ignored.
+  - The first transfer determines this classification after the oracle, GAS claim, and ignored checks.
 - **Ignored**
-  - Self-transfers (`from == to`) are excluded from totals.
+  - Self-transfers (`from == to`) count toward Others and total transactions.
   - Zero-amount transfers are ignored if an amount is provided.
 
-Precedence order: **swap > oracle > gas claim > ignored > transfer**.
+Precedence order: **oracle > gas claim > ignored > transfer**.
+
+Transaction summaries and CSV rows use the addresses, asset and amount of the same transfer.
+GAS claims use the matching GAS distribution. Other transactions use the first transfer, if any.
+The swap removal migration moves historical swaps into Others and drops their USD values.
+Rebuild affected days from Dora to apply the current classification rules to historical data.
 
 If you want previously ingested days to show oracle counts separately, rebuild those days after deploying the
 oracle classification changes.
@@ -235,6 +222,11 @@ oracle classification changes.
 The provider is abstracted behind the `NeoClient` interface (`src/neo-client/neo-client.interface.ts`).
 The implementation uses Dora REST endpoints to scan blocks by date and extract NEP-17 `Transfer`
 notifications for transactions (`src/neo-client/neo-client.service.ts`).
+
+Day imports stage full batches in the system temporary directory. The process needs write access
+and enough free space for one day's records per concurrent import. After all pages arrive, a single
+database transaction replaces the records, aggregates and cursor with a two-minute timeout.
+If fetching or saving fails, the previously committed day remains available.
 
 It relies on:
 
@@ -253,7 +245,7 @@ It relies on:
 - `GET /api/stats/contracts` (top contracts)
 - `GET /api/stats/top` with `type=senders|receivers`
 
-Stats responses include daily counters such as `swapsCount`, `oracleCount`, `transfersCount`,
+Stats responses include daily counters such as `oracleCount`, `transfersCount`,
 `gasClaimsCount`, `othersCount`, and `transactionsExcludingGasClaims`.
 
 ## Admin job endpoints
@@ -262,7 +254,6 @@ Stats responses include daily counters such as `swapsCount`, `oracleCount`, `tra
 - `POST /api/jobs/rebuild` with `{ "date": "YYYY-MM-DD" }` and `x-admin-token` header.
 - `POST /api/jobs/backfill` with `{ "from": "YYYY-MM-DD", "to": "YYYY-MM-DD" }` and `x-admin-token` header.
 - `POST /api/jobs/backfill-last-30` with `x-admin-token` header (ingests yesterday + previous 29 days).
-- `POST /api/jobs/backfill-swap-usd` with `{ "from": "YYYY-MM-DD", "to": "YYYY-MM-DD" }` and `x-admin-token` header (recomputes swap USD values and aligned swap asset attribution for already ingested days using Flamingo historical pricing).
 - `POST /api/jobs/backfill-10-minutes` with optional `{ "from": "YYYY-MM-DDTHH:mm:ssZ" }` and `x-admin-token` header (defaults to the last 10 minutes, but safely rebuilds every touched UTC day instead of replacing one day with a partial slice).
 
 ## Admin UI

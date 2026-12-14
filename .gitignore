@@ -8,3 +8,10 @@ playwright-report
 test-results
 server-notes.md
 /exports
+/*_DO_NOT_COMMIT.md
+
+# Local deployment tools and data
+/.deploy/
+/DEPLOY.md
+/Deploy.cmd
+/scripts/deploy*.js

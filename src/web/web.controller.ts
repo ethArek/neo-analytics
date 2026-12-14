@@ -3,6 +3,7 @@ import {
   Controller,
   Get,
   Inject,
+  Optional,
   Param,
   Query,
   Redirect,
@@ -10,33 +11,28 @@ import {
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { ApiExcludeController } from '@nestjs/swagger';
-import { Prisma } from '@prisma/client';
 import type { Response } from 'express';
 import { getConfigUrl } from '../common/config.utils';
-import { isStablecoinSymbol, normalizeAsset } from '../common/normalize.utils';
+import { normalizeAsset } from '../common/normalize.utils';
 import {
+  countInclusiveDays,
   formatDate,
+  normalizeIsoDate,
   parseDate,
   validateOptionalDateRange,
   yesterdayInTimeZone,
 } from '../ingestion/date-utils';
 import { StatsService } from '../stats/stats.service';
-import type { SwapUsdCoverage } from '../stats/stats.service.types';
 import { formatNumber, formatUnits, toNumber } from '../stats/stats.utils';
 import { getAddressLabel } from './address-labels';
 import { AssetMetadataService } from './asset-metadata.service';
-import { DefiLiquidityService } from './defi-liquidity.service';
-import { countInclusiveDays, normalizeIsoDate, resolveDefiWindow } from './defi-metrics';
-import {
-  buildRecentVolumeNotice,
-  resolveFlamingoRecentVolume,
-  resolveRecentVolumeWindow,
-} from './defi-recent-volume';
+import { MarketPricesService } from './market-prices.service';
+import { NeoFSService } from './neo-fs.service';
+import type { NeoFSDailyObjectPoint, NeoFSLiveSnapshot } from './neo-fs.service.types';
 import { NeoXHistoryService } from './neo-x-history.service';
 import { DEFAULT_NEO_X_RECENT_TRANSACTIONS_LIMIT, NeoXService } from './neo-x.service';
 import type { NeoXNetworkStats } from './neo-x.service.types';
 import { renderReactPage } from './react-view';
-import { TokenPerformanceService } from './token-performance.service';
 import type { StatTotals } from './web.controller.types';
 
 type ResolvedNeoXRange = {
@@ -60,13 +56,12 @@ export class WebController {
     @Inject(ConfigService) private readonly configService: ConfigService,
     @Inject(AssetMetadataService)
     private readonly assetMetadataService: AssetMetadataService,
-    @Inject(TokenPerformanceService)
-    private readonly tokenPerformanceService: TokenPerformanceService,
-    @Inject(DefiLiquidityService)
-    private readonly defiLiquidityService: DefiLiquidityService,
+    @Inject(MarketPricesService)
+    private readonly marketPricesService: MarketPricesService,
     @Inject(NeoXHistoryService)
     private readonly neoXHistoryService: NeoXHistoryService,
     @Inject(NeoXService) private readonly neoXService: NeoXService,
+    @Optional() @Inject(NeoFSService) private readonly neoFSService?: NeoFSService,
   ) {}
 
   @Get('/favicon.ico')
@@ -269,7 +264,7 @@ export class WebController {
     );
     const chartData =
       filteredTransactionChart.length > 0
-        ? this.buildNeoXChartData(filteredTransactionChart)
+        ? this.buildNeoXChartData(filteredTransactionChart, transactionChart)
         : null;
     const rangeFrom = range.requestedFrom ?? neoXRangeFrom ?? '';
     const rangeTo = range.requestedTo ?? neoXRangeTo ?? rangeFrom;
@@ -324,194 +319,94 @@ export class WebController {
     );
   }
 
-  @Get('/defi')
-  async defi(@Res() res: Response, @Query('from') from?: string, @Query('to') to?: string) {
-    const [{ stats: latestStats }, marketPrices] = await Promise.all([
-      this.statsService.getRangeOrLatest(undefined, undefined, 30),
+  @Get('/neo-fs')
+  async neoFS(@Res() res: Response, @Query('from') from?: string, @Query('to') to?: string) {
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
+    res.setHeader('Pragma', 'no-cache');
+    res.setHeader('Expires', '0');
+
+    const [marketPrices, dashboardData] = await Promise.all([
       this.getMarketPrices(),
+      this.neoFSService
+        ? this.neoFSService.getDashboardData()
+        : Promise.resolve({ snapshot: null, history: [] }),
     ]);
-    const availableFrom = this.getDefiMetricsAvailableFrom();
-    const defaultRange = this.buildDefaultDefiRange(latestStats, availableFrom);
-    const window = resolveDefiWindow({
-      availableFrom,
+    const snapshot = dashboardData.snapshot;
+    const history = dashboardData.history;
+    const availableFrom = history[0]?.date ?? '';
+    const availableTo = history[history.length - 1]?.date ?? '';
+    const range = this.resolveNeoXRange({
       requestedFrom: from,
       requestedTo: to,
-      fallbackFrom: defaultRange.from,
-      fallbackTo: defaultRange.to,
+      availableFrom,
+      availableTo,
+      fallbackDays: 30,
     });
-    const [trackedLiquidity, tokenPerformanceFilters] = await Promise.all([
-      this.defiLiquidityService.getTrackedLiquiditySnapshot(),
-      this.buildDefiTokenPerformanceFilters(defaultRange.to),
-    ]);
-    const [tokenPerformance, rangeData] = await Promise.all([
-      this.tokenPerformanceService.getDashboardTokenPerformance(tokenPerformanceFilters),
-      this.getDefiRangeData(window),
-    ]);
-    const { stats, swapAddressStats, topSwapAssets, largestSwaps, recentSwaps } = rangeData;
-
-    const hasStats = stats.length > 0;
-    const requestedDays = countInclusiveDays(window.requestedFrom, window.requestedTo);
-    const coveredDays = countInclusiveDays(window.effectiveFrom, window.effectiveTo);
-    const totalSwapUsdValue = stats.reduce(
-      (total, stat) => total.add(stat.swapsUsdValue),
-      new Prisma.Decimal(0),
-    );
-    const totalSwaps = stats.reduce((total, stat) => total + stat.swapsCount, 0);
-    const averageSwapUsdValue =
-      totalSwaps > 0 ? totalSwapUsdValue.div(totalSwaps) : new Prisma.Decimal(0);
-    const totalActivity = stats.reduce((total, stat) => total + stat.realUsageTotal, 0);
-    const rangeFrom = window.effectiveFrom ?? window.requestedFrom ?? '';
-    const rangeTo = window.effectiveTo ?? window.requestedTo ?? rangeFrom;
-    const rangeLabel = rangeFrom && rangeTo ? `${rangeFrom} to ${rangeTo}` : 'No data available';
-    const swapAssetsToResolve = new Set<string>();
-    for (const asset of topSwapAssets) {
-      if (asset.asset) {
-        swapAssetsToResolve.add(asset.asset);
-      }
-    }
-
-    for (const transaction of largestSwaps) {
-      if (transaction.asset) {
-        swapAssetsToResolve.add(transaction.asset);
-      }
-    }
-
-    for (const transaction of recentSwaps) {
-      if (transaction.asset) {
-        swapAssetsToResolve.add(transaction.asset);
-      }
-    }
-
-    const [assetLabelMap, assetDecimalsMap, flamingoRecentVolumeRows] = await Promise.all([
-      this.buildAssetLabelMap([...swapAssetsToResolve]),
-      this.buildAssetDecimalsMap([...swapAssetsToResolve]),
-      this.tokenPerformanceService.getRollingDexVolumeRows(),
-    ]);
-    const expectedLatestDayLabel = yesterdayInTimeZone('Europe/Warsaw');
-    const flamingoRecentVolume = resolveFlamingoRecentVolume({
-      rows: flamingoRecentVolumeRows,
-      expectedLatestDayLabel,
-    });
-    const localRecentVolume = flamingoRecentVolume
-      ? null
-      : await this.buildLocalRecentVolumeOverview(
-          latestStats,
-          availableFrom,
-          expectedLatestDayLabel,
-        );
-    const recentVolumeOverview = flamingoRecentVolume
-      ? {
-          latestDayDexVolume: this.formatUsd(flamingoRecentVolume.latestDayVolume),
-          latestDayLabel: flamingoRecentVolume.latestDayLabel,
-          last7dDexVolume: this.formatUsd(flamingoRecentVolume.last7dVolume),
-          last7dLabel: flamingoRecentVolume.last7dLabel,
-          recentVolumeNotice: flamingoRecentVolume.notice,
-        }
-      : (localRecentVolume ?? {
-          latestDayDexVolume: this.formatUsd(0),
-          latestDayLabel: 'No data available',
-          last7dDexVolume: this.formatUsd(0),
-          last7dLabel: 'No data available',
-          recentVolumeNotice: null,
-        });
+    const neoFSRangeFrom = range.effectiveFrom;
+    const neoFSRangeTo = range.effectiveTo;
+    const filteredHistory =
+      neoFSRangeFrom && neoFSRangeTo
+        ? history.filter((point) => point.date >= neoFSRangeFrom && point.date <= neoFSRangeTo)
+        : [];
+    const hasNeoFSData = Boolean(snapshot) || history.length > 0;
+    const hasVisibleHistory = filteredHistory.length > 0 || history.length === 0;
+    const status =
+      range.status === 'invalid'
+        ? 'error'
+        : !hasNeoFSData
+          ? 'error'
+          : range.status === 'empty' || !hasVisibleHistory
+            ? 'empty'
+            : 'ready';
+    const message =
+      range.status === 'invalid'
+        ? 'Choose a valid date range. "From" must be on or before "To".'
+        : !hasNeoFSData
+          ? 'NeoFS status data is temporarily unavailable.'
+          : range.status === 'empty' || !hasVisibleHistory
+            ? 'No NeoFS daily snapshots are available for the selected range yet.'
+            : null;
+    const summaryCards = this.buildNeoFSSummaryCards(filteredHistory, history, snapshot);
+    const chartData = filteredHistory.length > 0 ? this.buildNeoFSChartData(filteredHistory) : null;
+    const rangeFrom = range.requestedFrom ?? neoFSRangeFrom ?? '';
+    const rangeTo = range.requestedTo ?? neoFSRangeTo ?? rangeFrom;
 
     return res.send(
       renderReactPage({
-        title: 'Neo Analytics - DeFi metrics',
-        page: 'defi',
+        title: 'Neo Analytics - NeoFS',
+        page: 'neo-fs',
         data: {
           marketPrices,
           nav: {
-            defi: true,
+            neoFS: true,
           },
-          tokenPerformance,
-          rangeLabel,
+          status,
+          message,
+          rangeLabel:
+            this.buildNeoXRangeLabel(neoFSRangeFrom, neoFSRangeTo) ??
+            this.buildNeoXRangeLabel(range.requestedFrom, range.requestedTo) ??
+            'Live status snapshot',
           rangeFrom,
           rangeTo,
-          totals: hasStats
-            ? {
-                estimatedSwapUsdValue: this.formatUsd(totalSwapUsdValue),
-                swaps: formatNumber(totalSwaps),
-                averageSwapUsdValue: this.formatUsd(averageSwapUsdValue),
-                coveredDays: formatNumber(coveredDays),
-                requestedDays: formatNumber(requestedDays),
-                activityShare: this.formatPercentValue(totalSwaps, totalActivity),
-                activeSwapWallets: formatNumber(swapAddressStats.uniqueAddresses),
-              }
-            : null,
-          onChainOverview: {
-            latestDayDexVolume: recentVolumeOverview.latestDayDexVolume,
-            latestDayLabel: recentVolumeOverview.latestDayLabel,
-            last7dDexVolume: recentVolumeOverview.last7dDexVolume,
-            last7dLabel: recentVolumeOverview.last7dLabel,
-            recentVolumeNotice: recentVolumeOverview.recentVolumeNotice,
-            trackedTvl: trackedLiquidity ? this.formatUsd(trackedLiquidity.trackedTvlUsd) : null,
-            stablecoinLiquidity: trackedLiquidity
-              ? this.formatUsd(trackedLiquidity.stablecoinLiquidityUsd)
-              : null,
-            stablecoinShare: trackedLiquidity
-              ? this.formatPercentValue(
-                  trackedLiquidity.stablecoinLiquidityUsd,
-                  trackedLiquidity.trackedTvlUsd,
-                )
-              : null,
-            poolCount: trackedLiquidity ? formatNumber(trackedLiquidity.poolCount) : null,
-            pricedAssets: trackedLiquidity ? formatNumber(trackedLiquidity.pricedAssets) : null,
-            topLiquidityAssets:
-              trackedLiquidity?.topAssets.map((asset) => ({
-                symbol: asset.symbol,
-                balanceLabel: this.formatTokenBalance(asset.balance),
-                usdValueLabel: this.formatUsd(asset.usdValue),
-                stablecoin: asset.stablecoin,
-              })) ?? [],
-          },
-          topSwapAssets: topSwapAssets.map((asset) => ({
-            assetLabel: this.getAssetLabel(asset.asset, assetLabelMap),
-            swaps: formatNumber(asset.swapCount),
-            usdVolume: this.formatUsd(asset.totalUsdValue),
-            averageSwapUsdValue: this.formatUsd(asset.averageUsdValue),
+          availableRangeLabel: this.buildNeoXRangeLabel(availableFrom, availableTo),
+          summaryCards,
+          chartData,
+          dailyHistory: [...filteredHistory].reverse().map((point) => ({
+            dateLabel: point.date,
+            objectCountLabel: this.formatBigIntCount(point.reportedObjectCount),
+            changeLabel: this.formatSignedBigInt(point.reportedObjectCountChange),
+            changeTone: this.resolveSignedBigIntTone(point.reportedObjectCountChange),
+            observedAtLabel: this.formatNeoXTimestamp(point.observedAt) ?? point.observedAt,
           })),
-          largestSwaps: largestSwaps.map((transaction) => ({
-            txid: transaction.txid,
-            shortTxid: this.shortenAddress(transaction.txid),
-            timestampLabel: this.formatTimestampLabel(transaction.timestamp),
-            dayLabel: formatDate(transaction.date, 'UTC'),
-            dayHref: this.buildDayHref(formatDate(transaction.date, 'UTC')),
-            assetLabel: this.getAssetLabel(transaction.asset, assetLabelMap),
-            amountLabel:
-              transaction.amountRaw === null
-                ? '-'
-                : this.formatAmount(
-                    transaction.asset,
-                    transaction.amountRaw,
-                    this.getAssetDecimals(transaction.asset, assetDecimalsMap),
-                  ),
-            usdValueLabel: this.formatUsd(transaction.swapUsdValue ?? '0'),
-            method: transaction.method,
+          nodeLocations: (snapshot?.storageNodeLocations ?? []).map((entry) => ({
+            location: entry.location,
+            nodeCountLabel: `${formatNumber(entry.count)} node${entry.count === 1 ? '' : 's'}`,
           })),
-          recentSwaps: recentSwaps.map((transaction) => ({
-            txid: transaction.txid,
-            shortTxid: this.shortenAddress(transaction.txid),
-            timestampLabel: this.formatTimestampLabel(transaction.timestamp),
-            dayLabel: formatDate(transaction.date, 'UTC'),
-            dayHref: this.buildDayHref(formatDate(transaction.date, 'UTC')),
-            assetLabel: this.getAssetLabel(transaction.asset, assetLabelMap),
-            amountLabel:
-              transaction.amountRaw === null
-                ? '-'
-                : this.formatAmount(
-                    transaction.asset,
-                    transaction.amountRaw,
-                    this.getAssetDecimals(transaction.asset, assetDecimalsMap),
-                  ),
-            usdValueLabel: this.formatUsd(transaction.swapUsdValue ?? '0'),
-            method: transaction.method,
-          })),
-          chartData: hasStats ? this.buildDefiChartData(stats) : null,
         },
       }),
     );
   }
+
   @Get('/days')
   async days(@Res() res: Response, @Query('from') from?: string, @Query('to') to?: string) {
     this.assertValidDateRange(from, to);
@@ -522,7 +417,6 @@ export class WebController {
     const labeledStats = stats.map((stat) => ({
       dateLabel: formatDate(stat.date),
       totalTxCountLabel: formatNumber(stat.totalTxCount),
-      swapsCountLabel: formatNumber(stat.swapsCount),
       oracleCountLabel: formatNumber(stat.oracleCount),
       transfersCountLabel: formatNumber(stat.transfersCount),
       gasClaimsCountLabel: formatNumber(stat.gasClaimsCount),
@@ -583,12 +477,8 @@ export class WebController {
       this.statsService.getRangeOrLatest(from, to, 30),
       this.getMarketPrices(),
     ]);
-    const [assetMetadata, assetMarketSnapshot, trackedLiquidityAsset] = await Promise.all([
-      this.assetMetadataService.getAssetMetadata(normalizedAsset),
-      this.tokenPerformanceService.getAssetMarketSnapshot(normalizedAsset),
-      this.defiLiquidityService.getTrackedLiquidityAsset(normalizedAsset),
-    ]);
-    const { label: assetLabel, decimals: assetDecimals } = assetMetadata;
+    const { label: assetLabel, decimals: assetDecimals } =
+      await this.assetMetadataService.getAssetMetadata(normalizedAsset);
     const rangeFrom = range ? formatDate(range.from) : '';
     const rangeTo = range ? formatDate(range.to) : '';
     const rangeLabel = range ? `${rangeFrom} to ${rangeTo}` : 'No data available';
@@ -609,11 +499,6 @@ export class WebController {
             rangeFrom,
             rangeTo,
             summary: null,
-            defiRelation: this.buildAssetDefiRelation({
-              assetLabel,
-              assetMarketSnapshot,
-              trackedLiquidityAsset,
-            }),
             typeBreakdown: [],
             dailyActivity: [],
             topSenders: [],
@@ -646,12 +531,11 @@ export class WebController {
     const totalTxCount = assetDailyStats.reduce((total, stat) => total + stat.txCount, 0);
     const totalVolumeRaw = assetDailyStats.reduce((total, stat) => total + stat.volumeRaw, 0n);
     const typeCountByType = new Map(typeBreakdown.map((entry) => [entry.type, entry.txCount]));
-    const swapCount = typeCountByType.get('SWAP') ?? 0;
     const transferCount = typeCountByType.get('NORMAL_TRANSFER') ?? 0;
     const oracleCount = typeCountByType.get('ORACLE') ?? 0;
     const gasClaimCount = typeCountByType.get('GAS_CLAIM') ?? 0;
     const ignoredCount = typeCountByType.get('IGNORED') ?? 0;
-    const remainingCount = Math.max(0, totalTxCount - swapCount - transferCount);
+    const remainingCount = Math.max(0, totalTxCount - transferCount);
     const hasAssetActivity =
       totalTransferCount > 0 ||
       totalTxCount > 0 ||
@@ -680,21 +564,14 @@ export class WebController {
                 activeAddresses: formatNumber(uniqueAddressStats.uniqueAddresses),
                 uniqueSenders: formatNumber(uniqueAddressStats.uniqueSenders),
                 uniqueReceivers: formatNumber(uniqueAddressStats.uniqueReceivers),
-                swapsCount: formatNumber(swapCount),
                 transfersCount: formatNumber(transferCount),
                 otherCount: formatNumber(remainingCount),
-                swapShare: this.formatPercentValue(swapCount, totalTxCount),
                 transferShare: this.formatPercentValue(transferCount, totalTxCount),
                 oracleCount: formatNumber(oracleCount),
                 gasClaimsCount: formatNumber(gasClaimCount),
                 ignoredCount: formatNumber(ignoredCount),
               }
             : null,
-          defiRelation: this.buildAssetDefiRelation({
-            assetLabel,
-            assetMarketSnapshot,
-            trackedLiquidityAsset,
-          }),
           typeBreakdown: typeBreakdown.map((entry) => ({
             key: entry.type,
             label: this.formatTransactionTypeLabel(entry.type),
@@ -890,7 +767,9 @@ export class WebController {
     latestAvailableDay: string,
   ) {
     const totalTransactions = points.reduce((total, point) => total + point.txCount, 0);
-    const coveredDays = countInclusiveDays(rangeFrom, rangeTo);
+    const coveredDays = points.length;
+    const selectedDays = countInclusiveDays(rangeFrom, rangeTo);
+    const hasMissingDays = coveredDays > 0 && selectedDays > coveredDays;
     const averageTransactions =
       coveredDays > 0 ? Math.round((totalTransactions / coveredDays) * 100) / 100 : null;
     const peakDay = points.reduce<{ date: string; txCount: number } | null>((current, point) => {
@@ -907,7 +786,9 @@ export class WebController {
         value: points.length > 0 ? formatNumber(totalTransactions) : '-',
         detail:
           coveredDays > 0
-            ? `${formatNumber(coveredDays)} day${coveredDays === 1 ? '' : 's'} covered`
+            ? hasMissingDays
+              ? `${formatNumber(coveredDays)} of ${formatNumber(selectedDays)} days covered`
+              : `${formatNumber(coveredDays)} day${coveredDays === 1 ? '' : 's'} covered`
             : 'No transaction history for this range',
         accent: true,
       },
@@ -917,7 +798,9 @@ export class WebController {
           averageTransactions === null ? '-' : this.formatNeoXCompactNumber(averageTransactions),
         detail:
           coveredDays > 0
-            ? `Across ${formatNumber(coveredDays)} selected day${coveredDays === 1 ? '' : 's'}`
+            ? hasMissingDays
+              ? `Across ${formatNumber(coveredDays)} covered day${coveredDays === 1 ? '' : 's'}`
+              : `Across ${formatNumber(coveredDays)} selected day${coveredDays === 1 ? '' : 's'}`
             : 'Waiting for range activity',
       },
       {
@@ -967,15 +850,26 @@ export class WebController {
     ];
   }
 
-  private buildNeoXChartData(points: Array<{ date: string; txCount: number }>) {
+  private buildNeoXChartData(
+    points: Array<{ date: string; txCount: number }>,
+    allPoints: Array<{ date: string; txCount: number }> = points,
+  ) {
     const labels = points.map((point) => point.date);
     const transactions = points.map((point) => point.txCount);
-    const rollingAverage = transactions.map((_, index) => {
-      const start = Math.max(0, index - 6);
-      const window = transactions.slice(start, index + 1);
-      const sum = window.reduce((total, value) => total + value, 0);
+    const txCountByDate = new Map(allPoints.map((point) => [point.date, point.txCount]));
+    const rollingAverage = points.map((point) => {
+      let sum = 0;
+      let count = 0;
+      for (let offset = 6; offset >= 0; offset -= 1) {
+        const windowDate = this.shiftIsoDate(point.date, -offset);
+        const windowValue = txCountByDate.get(windowDate);
+        if (windowValue !== undefined) {
+          sum += windowValue;
+          count += 1;
+        }
+      }
 
-      return Math.round(sum / window.length);
+      return count > 0 ? Math.round(sum / count) : 0;
     });
     let runningTotal = 0;
     const cumulativeTransactions = transactions.map((value) => {
@@ -992,6 +886,189 @@ export class WebController {
         cumulativeTransactions,
       },
     };
+  }
+
+  private buildNeoFSSummaryCards(
+    filteredHistory: NeoFSDailyObjectPoint[],
+    allHistory: NeoFSDailyObjectPoint[],
+    snapshot: NeoFSLiveSnapshot | null,
+  ) {
+    const latestPoint = allHistory[allHistory.length - 1] ?? null;
+    const currentObjectCount = snapshot?.objectCount ?? latestPoint?.reportedObjectCount ?? null;
+    const observedDetail = snapshot
+      ? (this.formatNeoXTimestamp(snapshot.observedAt.toISOString()) ?? 'Live status snapshot')
+      : (latestPoint?.date ?? 'Waiting for status sample');
+    const latestChange = latestPoint?.reportedObjectCountChange ?? null;
+    const firstRangePoint = filteredHistory[0] ?? null;
+    const lastRangePoint = filteredHistory[filteredHistory.length - 1] ?? null;
+    const rangeNetChange =
+      filteredHistory.length >= 2 && firstRangePoint && lastRangePoint
+        ? lastRangePoint.reportedObjectCount - firstRangePoint.reportedObjectCount
+        : null;
+    const epochParts: string[] = [];
+    if (snapshot?.networkMapVersion !== null && snapshot?.networkMapVersion !== undefined) {
+      epochParts.push(`Map v${formatNumber(snapshot.networkMapVersion)}`);
+    }
+    if (snapshot?.epochDurationSec !== null && snapshot?.epochDurationSec !== undefined) {
+      const minutes = Math.round(snapshot.epochDurationSec / 60);
+      epochParts.push(`${formatNumber(minutes)}m epochs`);
+    }
+    const totalCapacityBytes =
+      snapshot?.capacityGiB !== null && snapshot?.capacityGiB !== undefined
+        ? snapshot.capacityGiB * 1024 ** 3
+        : null;
+
+    return [
+      {
+        label: 'MainNet objects',
+        value: this.formatBigIntCount(currentObjectCount),
+        detail: observedDetail,
+        accent: true,
+      },
+      {
+        label: 'Daily object change',
+        value: this.formatSignedBigInt(latestChange),
+        detail:
+          latestChange !== null && latestPoint ? latestPoint.date : 'Needs previous UTC day sample',
+      },
+      {
+        label: 'Net change in range',
+        value: this.formatSignedBigInt(rangeNetChange),
+        detail:
+          rangeNetChange !== null && firstRangePoint && lastRangePoint
+            ? `${firstRangePoint.date} to ${lastRangePoint.date}`
+            : 'Needs at least 2 days in range',
+      },
+      {
+        label: 'Containers',
+        value:
+          snapshot?.containerCount === null || snapshot?.containerCount === undefined
+            ? '-'
+            : formatNumber(snapshot.containerCount),
+        detail: 'Active MainNet containers',
+      },
+      {
+        label: 'Used capacity',
+        value: this.formatBinaryBytes(snapshot?.containersSizeBytes ?? null),
+        detail: this.formatNeoFSCapacityDetail(
+          snapshot?.containersSizeBytes ?? null,
+          snapshot?.capacityGiB ?? null,
+        ),
+      },
+      {
+        label: 'Total capacity',
+        value: this.formatBinaryBytes(totalCapacityBytes),
+        detail:
+          snapshot?.capacityGiB !== null && snapshot?.capacityGiB !== undefined
+            ? `${formatNumber(snapshot.capacityGiB)} GiB across storage nodes`
+            : 'Sum of all MainNet storage nodes',
+      },
+      {
+        label: 'Network status',
+        value: snapshot?.status ?? '-',
+        detail: 'MainNet status feed',
+      },
+      {
+        label: 'Current epoch',
+        value:
+          snapshot?.networkEpoch === null || snapshot?.networkEpoch === undefined
+            ? '-'
+            : formatNumber(snapshot.networkEpoch),
+        detail: epochParts.length > 0 ? epochParts.join(' · ') : 'MainNet consensus epoch',
+      },
+      {
+        label: 'Storage nodes',
+        value:
+          snapshot?.storageNodeCount === null || snapshot?.storageNodeCount === undefined
+            ? '-'
+            : formatNumber(snapshot.storageNodeCount),
+        detail:
+          snapshot && snapshot.storageNodeLocations.length > 0
+            ? `Across ${formatNumber(snapshot.storageNodeLocations.length)} MainNet location${
+                snapshot.storageNodeLocations.length === 1 ? '' : 's'
+              }`
+            : 'MainNet node map',
+      },
+    ];
+  }
+
+  private buildNeoFSChartData(points: NeoFSDailyObjectPoint[]) {
+    return {
+      labels: points.map((point) => point.date),
+      series: {
+        objectCount: points.map((point) => Number(point.reportedObjectCount)),
+        objectCountChange: points.map((point) =>
+          point.reportedObjectCountChange === null ? null : Number(point.reportedObjectCountChange),
+        ),
+      },
+    };
+  }
+
+  private formatBigIntCount(value: bigint | null): string {
+    if (value === null) {
+      return '-';
+    }
+
+    return new Intl.NumberFormat('en-US').format(value);
+  }
+
+  private formatSignedBigInt(value: bigint | null): string {
+    if (value === null) {
+      return '-';
+    }
+
+    if (value === 0n) {
+      return '0';
+    }
+
+    const formatted = new Intl.NumberFormat('en-US').format(value);
+    if (value > 0n) {
+      return `+${formatted}`;
+    }
+
+    return formatted;
+  }
+
+  private resolveSignedBigIntTone(value: bigint | null): 'positive' | 'negative' | 'neutral' {
+    if (value === null || value === 0n) {
+      return 'neutral';
+    }
+
+    return value > 0n ? 'positive' : 'negative';
+  }
+
+  private formatBinaryBytes(bytes: number | null): string {
+    if (bytes === null || !Number.isFinite(bytes) || bytes < 0) {
+      return '-';
+    }
+
+    const units = ['B', 'KiB', 'MiB', 'GiB', 'TiB', 'PiB'];
+    let value = bytes;
+    let unitIndex = 0;
+    while (value >= 1024 && unitIndex < units.length - 1) {
+      value /= 1024;
+      unitIndex += 1;
+    }
+
+    const decimals = unitIndex === 0 ? 0 : value >= 100 ? 1 : 2;
+
+    return `${value.toFixed(decimals)} ${units[unitIndex]}`;
+  }
+
+  private formatNeoFSCapacityDetail(usedBytes: number | null, capacityGiB: number | null): string {
+    if (capacityGiB === null || !Number.isFinite(capacityGiB) || capacityGiB <= 0) {
+      return 'MainNet payload size (all replicas)';
+    }
+
+    const totalBytes = capacityGiB * 1024 ** 3;
+    const totalLabel = this.formatBinaryBytes(totalBytes);
+    if (usedBytes === null || !Number.isFinite(usedBytes) || usedBytes < 0) {
+      return `Total capacity ${totalLabel}`;
+    }
+
+    const utilizationPercent = (usedBytes / totalBytes) * 100;
+
+    return `${utilizationPercent.toFixed(2)}% of ${totalLabel} total`;
   }
 
   private buildNeoXRangeLabel(from?: string | null, to?: string | null): string | null {
@@ -1026,7 +1103,10 @@ export class WebController {
       return null;
     }
 
-    return parsed.toISOString().replace('T', ' ').replace('.000Z', ' UTC');
+    return parsed
+      .toISOString()
+      .replace('T', ' ')
+      .replace(/\.\d{3}Z$/, ' UTC');
   }
 
   private formatNeoXMethodLabel(value?: string | null): string {
@@ -1147,7 +1227,7 @@ export class WebController {
     try {
       const raw = formatUnits(BigInt(value), 18);
 
-      return this.formatNeoXDecimalString(raw, 6);
+      return `${this.formatNeoXDecimalString(raw, 6)} GAS`;
     } catch (_error) {
       return value;
     }
@@ -1189,114 +1269,6 @@ export class WebController {
     }).format(value);
   }
 
-  private getDefiMetricsAvailableFrom(): string | null {
-    const configured = this.configService.get<string>('app.defiMetricsAvailableFrom');
-
-    return normalizeIsoDate(configured);
-  }
-
-  private buildDefaultDefiRange(
-    stats: Awaited<ReturnType<StatsService['getLatestStats']>>,
-    availableFrom: string | null,
-  ) {
-    const filteredStats = availableFrom
-      ? stats.filter((stat) => formatDate(stat.date, 'UTC') >= availableFrom)
-      : stats;
-    const sourceStats = filteredStats.length > 0 ? filteredStats : stats;
-    const from = sourceStats[0] ? formatDate(sourceStats[0].date, 'UTC') : availableFrom;
-    const to = sourceStats[sourceStats.length - 1]
-      ? formatDate(sourceStats[sourceStats.length - 1].date, 'UTC')
-      : (from ?? availableFrom);
-
-    return {
-      from,
-      to,
-    };
-  }
-
-  private async getDefiRangeData(window: ReturnType<typeof resolveDefiWindow>) {
-    if (
-      (window.status !== 'ready' && window.status !== 'partial') ||
-      !window.effectiveFrom ||
-      !window.effectiveTo
-    ) {
-      return {
-        stats: [] as Awaited<ReturnType<StatsService['getLatestStats']>>,
-        swapAddressStats: {
-          uniqueSenders: 0,
-          uniqueReceivers: 0,
-          uniqueAddresses: 0,
-        },
-        topSwapAssets: [] as Awaited<ReturnType<StatsService['getSwapAssetStatsRange']>>,
-        largestSwaps: [] as Awaited<ReturnType<StatsService['getLargestSwapTransactionsRange']>>,
-        recentSwaps: [] as Awaited<ReturnType<StatsService['getRecentSwapTransactionsRange']>>,
-      };
-    }
-
-    const [stats, swapAddressStats, topSwapAssets, largestSwaps, recentSwaps] = await Promise.all([
-      this.statsService.getStatsRange(window.effectiveFrom, window.effectiveTo),
-      this.statsService.getSwapAddressStatsRange(window.effectiveFrom, window.effectiveTo),
-      this.statsService.getSwapAssetStatsRange(window.effectiveFrom, window.effectiveTo, 6),
-      this.statsService.getLargestSwapTransactionsRange(
-        window.effectiveFrom,
-        window.effectiveTo,
-        6,
-      ),
-      this.statsService.getRecentSwapTransactionsRange(window.effectiveFrom, window.effectiveTo, 6),
-    ]);
-
-    return {
-      stats,
-      swapAddressStats,
-      topSwapAssets,
-      largestSwaps,
-      recentSwaps,
-    };
-  }
-
-  private async buildDefiTokenPerformanceFilters(latestDate: string | null) {
-    if (!latestDate) {
-      return {
-        last24h: new Set<string>(),
-        last7d: new Set<string>(),
-        last30d: new Set<string>(),
-      };
-    }
-
-    const last7dFrom = this.shiftIsoDate(latestDate, -6);
-    const last30dFrom = this.shiftIsoDate(latestDate, -29);
-    const assetActivity = await this.statsService.getSwapAssetActivityRange(
-      last30dFrom,
-      latestDate,
-    );
-    const last24h = new Set<string>();
-    const last7d = new Set<string>();
-    const last30d = new Set<string>();
-
-    for (const activity of assetActivity) {
-      const normalizedAsset = this.normalizeAssetKey(activity.asset);
-      if (!normalizedAsset) {
-        continue;
-      }
-
-      const activityDate = formatDate(activity.date, 'UTC');
-      last30d.add(normalizedAsset);
-      if (activityDate >= last7dFrom) {
-        last7d.add(normalizedAsset);
-      }
-
-      if (activityDate === latestDate) {
-        last24h.add(normalizedAsset);
-      }
-    }
-
-    return {
-      last24h,
-      last7d,
-      last30d,
-    };
-  }
-
   private shiftIsoDate(value: string, days: number): string {
     const parsed = parseDate(value);
     const shifted = new Date(parsed.getTime() + days * this.millisecondsPerDay);
@@ -1304,42 +1276,9 @@ export class WebController {
     return formatDate(shifted, 'UTC');
   }
 
-  private normalizeAssetKey(value: string): string | null {
-    const trimmed = value.trim();
-    if (!trimmed) {
-      return null;
-    }
-
-    if (trimmed.startsWith('0x')) {
-      return trimmed.toLowerCase();
-    }
-
-    return trimmed.toUpperCase();
-  }
-
-  private buildDefiChartData(stats: Awaited<ReturnType<StatsService['getLatestStats']>>) {
-    return {
-      labels: stats.map((stat) => formatDate(stat.date)),
-      series: {
-        swapUsdValue: stats.map((stat) => Number(stat.swapsUsdValue)),
-        swaps: stats.map((stat) => stat.swapsCount),
-      },
-    };
-  }
-
-  private emptySwapUsdCoverage(): SwapUsdCoverage {
-    return {
-      swapCount: 0,
-      pricedSwapCount: 0,
-      missingSwapCount: 0,
-    };
-  }
-
   private emptyTotals(): StatTotals {
     return {
       totalTxCount: 0,
-      swapsCount: 0,
-      swapsUsdValue: '0.00000000',
       oracleCount: 0,
       transfersCount: 0,
       gasClaimsCount: 0,
@@ -1357,7 +1296,6 @@ export class WebController {
 
   private formatTotals(totals: StatTotals) {
     return {
-      swaps: formatNumber(totals.swapsCount),
       oracle: formatNumber(totals.oracleCount),
       transfers: formatNumber(totals.transfersCount),
       gasClaims: formatNumber(totals.gasClaimsCount),
@@ -1414,7 +1352,6 @@ export class WebController {
     return {
       labels,
       series: {
-        swaps: stats.map((stat) => stat.swapsCount),
         oracle: stats.map((stat) => stat.oracleCount),
         transfers: stats.map((stat) => stat.transfersCount),
         gasClaims: stats.map((stat) => stat.gasClaimsCount),
@@ -1528,54 +1465,8 @@ export class WebController {
     return `${percent.toFixed(2)}%`;
   }
 
-  private formatTokenBalance(value: number): string {
-    if (!Number.isFinite(value)) {
-      return '0';
-    }
-
-    let maximumFractionDigits = 2;
-    if (Math.abs(value) > 0 && Math.abs(value) < 1) {
-      maximumFractionDigits = 6;
-    }
-
-    return new Intl.NumberFormat('en-US', {
-      minimumFractionDigits: 0,
-      maximumFractionDigits,
-    }).format(value);
-  }
-
   private formatTimestampLabel(value: Date): string {
     return value.toISOString().replace('T', ' ').replace('.000Z', ' UTC');
-  }
-
-  private buildAssetDefiRelation(params: {
-    assetLabel: string;
-    assetMarketSnapshot: Awaited<ReturnType<TokenPerformanceService['getAssetMarketSnapshot']>>;
-    trackedLiquidityAsset: Awaited<ReturnType<DefiLiquidityService['getTrackedLiquidityAsset']>>;
-  }) {
-    const { assetLabel, assetMarketSnapshot, trackedLiquidityAsset } = params;
-    if (!assetMarketSnapshot && !trackedLiquidityAsset) {
-      return null;
-    }
-
-    const marketSymbol = assetMarketSnapshot?.symbol ?? trackedLiquidityAsset?.symbol ?? assetLabel;
-
-    return {
-      marketSymbol,
-      currentPrice: assetMarketSnapshot?.currentPrice ?? null,
-      change24h: assetMarketSnapshot?.change24h ?? null,
-      change7d: assetMarketSnapshot?.change7d ?? null,
-      change30d: assetMarketSnapshot?.change30d ?? null,
-      trackedLiquidityUsd: trackedLiquidityAsset
-        ? this.formatUsd(trackedLiquidityAsset.usdValue)
-        : null,
-      trackedLiquidityBalance: trackedLiquidityAsset
-        ? this.formatTokenBalance(trackedLiquidityAsset.balance)
-        : null,
-      stablecoin: trackedLiquidityAsset?.stablecoin ?? isStablecoinSymbol(marketSymbol),
-      hasMarketPrice: Boolean(assetMarketSnapshot),
-      hasTrackedLiquidity: Boolean(trackedLiquidityAsset),
-    };
   }
 
   private buildDayHref(date: string): string {
@@ -1642,9 +1533,6 @@ export class WebController {
 
   private formatTransactionTypeLabel(value: string) {
     switch (value) {
-      case 'SWAP': {
-        return 'Swap';
-      }
       case 'ORACLE': {
         return 'Oracle';
       }
@@ -1679,80 +1567,7 @@ export class WebController {
     return formatUnits(value, 0);
   }
 
-  private formatUsd(value: string | number | Prisma.Decimal): string {
-    let decimalValue: Prisma.Decimal;
-    try {
-      decimalValue = value instanceof Prisma.Decimal ? value : new Prisma.Decimal(value);
-    } catch (_error) {
-      return '$0.00';
-    }
-
-    const rounded = decimalValue.toDecimalPlaces(2);
-    const isNegative = rounded.isNegative();
-    const absolute = isNegative ? rounded.negated() : rounded;
-    const [wholePart, fractionPart = '00'] = absolute.toFixed(2).split('.');
-    const groupedWhole = wholePart.replace(/\B(?=(\d{3})+(?!\d))/g, ',');
-
-    return `${isNegative ? '-' : ''}$${groupedWhole}.${fractionPart}`;
-  }
-
-  private async buildLocalRecentVolumeOverview(
-    latestStats: Array<{
-      date: Date;
-      swapsUsdValue: Prisma.Decimal | string;
-    }>,
-    availableFrom: string | null,
-    expectedLatestDayLabel: string,
-  ): Promise<{
-    latestDayDexVolume: string;
-    latestDayLabel: string;
-    last7dDexVolume: string;
-    last7dLabel: string;
-    recentVolumeNotice: string | null;
-  } | null> {
-    const latestDay = latestStats[latestStats.length - 1];
-    const latestDayLabel = latestDay ? formatDate(latestDay.date, 'UTC') : null;
-    const recentVolumeWindow = resolveRecentVolumeWindow(latestDayLabel, availableFrom);
-    const recentVolumeStats =
-      recentVolumeWindow.from && recentVolumeWindow.to
-        ? await this.statsService.getStatsRange(recentVolumeWindow.from, recentVolumeWindow.to)
-        : [];
-    const latestSevenDayVolume = recentVolumeStats.reduce(
-      (total, stat) => total.add(stat.swapsUsdValue),
-      new Prisma.Decimal(0),
-    );
-    const [latestDayCoverage, latestSevenDayCoverage] = await Promise.all([
-      latestDayLabel
-        ? this.statsService.getSwapUsdCoverageRange(latestDayLabel, latestDayLabel)
-        : Promise.resolve(this.emptySwapUsdCoverage()),
-      recentVolumeWindow.from && recentVolumeWindow.to
-        ? this.statsService.getSwapUsdCoverageRange(recentVolumeWindow.from, recentVolumeWindow.to)
-        : Promise.resolve(this.emptySwapUsdCoverage()),
-    ]);
-    const missingRecentVolumeDays = Math.max(
-      0,
-      recentVolumeWindow.expectedDays - recentVolumeStats.length,
-    );
-
-    return {
-      latestDayDexVolume: this.formatUsd(latestDay?.swapsUsdValue ?? '0'),
-      latestDayLabel: latestDayLabel ?? 'No data available',
-      last7dDexVolume: this.formatUsd(latestSevenDayVolume),
-      last7dLabel:
-        recentVolumeWindow.from && recentVolumeWindow.to
-          ? `${recentVolumeWindow.from} to ${recentVolumeWindow.to}`
-          : 'No data available',
-      recentVolumeNotice: buildRecentVolumeNotice({
-        latestDayLabel,
-        expectedLatestDayLabel,
-        missingWindowDays: missingRecentVolumeDays,
-        latestDayCoverage,
-        displayedCoverage: latestSevenDayCoverage,
-      }),
-    };
-  }
-
   private async getMarketPrices() {
-    return this.tokenPerformanceService.getMarketPrices();
+    return this.marketPricesService.getMarketPrices();
   }
 }

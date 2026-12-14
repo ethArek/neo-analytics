@@ -3,7 +3,7 @@ export type ChangeTone = 'positive' | 'negative' | 'neutral';
 export type NavState = {
   dashboard?: boolean;
   neoX?: boolean;
-  defi?: boolean;
+  neoFS?: boolean;
   faq?: boolean;
   specialThanks?: boolean;
 };
@@ -34,26 +34,6 @@ export type DashboardTotals = {
   blocks: string;
 };
 
-export type DashboardTokenPerformanceEntry = {
-  symbol: string;
-  detail: string;
-  changeLabel: string;
-  tone: 'positive' | 'negative' | 'neutral';
-};
-
-export type DashboardTokenPerformancePeriod = 'last24h' | 'last7d' | 'last30d';
-
-export type DashboardTokenPerformanceWindow = {
-  label: string;
-  gainers: DashboardTokenPerformanceEntry[];
-  losers: DashboardTokenPerformanceEntry[];
-};
-
-export type DashboardTokenPerformance = Record<
-  DashboardTokenPerformancePeriod,
-  DashboardTokenPerformanceWindow
->;
-
 export type DashboardAddress = {
   address: string;
   shortAddress: string;
@@ -71,7 +51,6 @@ export type DashboardAssetBreakdown = {
 export type DashboardChartData = {
   labels: string[];
   series: {
-    swaps: number[];
     oracle: number[];
     transfers: number[];
     gasClaims: number[];
@@ -98,78 +77,6 @@ export type DashboardData = SharedPageData & {
   topSenders?: DashboardAddress[];
   topReceivers?: DashboardAddress[];
   assetBreakdown?: DashboardAssetBreakdown[];
-};
-
-export type DefiTotals = {
-  estimatedSwapUsdValue: string;
-  swaps: string;
-  averageSwapUsdValue: string;
-  coveredDays: string;
-  requestedDays: string;
-  activityShare: string;
-  activeSwapWallets: string;
-};
-
-export type DefiChartData = {
-  labels: string[];
-  series: {
-    swapUsdValue: number[];
-    swaps: number[];
-  };
-};
-
-export type DefiLiquidityAsset = {
-  symbol: string;
-  balanceLabel: string;
-  usdValueLabel: string;
-  stablecoin: boolean;
-};
-
-export type DefiOnChainOverview = {
-  latestDayDexVolume: string;
-  latestDayLabel: string;
-  last7dDexVolume: string;
-  last7dLabel: string;
-  recentVolumeNotice?: string | null;
-  trackedTvl: string | null;
-  stablecoinLiquidity: string | null;
-  stablecoinShare: string | null;
-  poolCount: string | null;
-  pricedAssets: string | null;
-  topLiquidityAssets?: DefiLiquidityAsset[];
-};
-
-export type DefiSwapAsset = {
-  assetLabel: string;
-  swaps: string;
-  usdVolume: string;
-  averageSwapUsdValue: string;
-};
-
-export type DefiSwapTransaction = {
-  txid: string;
-  shortTxid: string;
-  timestampLabel: string;
-  dayLabel: string;
-  dayHref: string;
-  assetLabel: string;
-  amountLabel: string;
-  usdValueLabel: string;
-  method: string | null;
-};
-
-export type DefiData = SharedPageData & {
-  nav?: NavState;
-  tokenPerformance?: DashboardTokenPerformance;
-  totals?: DefiTotals | null;
-  chartData?: DefiChartData | null;
-  onChainOverview?: DefiOnChainOverview | null;
-  rangeLabel?: string;
-  rangeFrom?: string;
-  rangeTo?: string;
-  topSwapAssets?: DefiSwapAsset[];
-  largestSwaps?: DefiSwapTransaction[];
-  recentSwaps?: DefiSwapTransaction[];
 };
 
 export type MetricCard = {
@@ -228,10 +135,44 @@ export type NeoXData = SharedPageData & {
   topTokens?: NeoXToken[];
 };
 
+export type NeoFSChartData = {
+  labels: string[];
+  series: {
+    objectCount: number[];
+    objectCountChange: Array<number | null>;
+  };
+};
+
+export type NeoFSDailyHistoryRow = {
+  dateLabel: string;
+  objectCountLabel: string;
+  changeLabel: string;
+  changeTone: ChangeTone;
+  observedAtLabel: string;
+};
+
+export type NeoFSNodeLocationItem = {
+  location: string;
+  nodeCountLabel: string;
+};
+
+export type NeoFSData = SharedPageData & {
+  nav?: NavState;
+  status?: 'ready' | 'empty' | 'error';
+  message?: string | null;
+  rangeLabel?: string;
+  rangeFrom?: string;
+  rangeTo?: string;
+  availableRangeLabel?: string | null;
+  summaryCards?: MetricCard[];
+  chartData?: NeoFSChartData | null;
+  dailyHistory?: NeoFSDailyHistoryRow[];
+  nodeLocations?: NeoFSNodeLocationItem[];
+};
+
 export type DaysStat = {
   dateLabel: string;
   totalTxCountLabel: string;
-  swapsCountLabel: string;
   oracleCountLabel: string;
   transfersCountLabel: string;
   gasClaimsCountLabel: string;
@@ -303,27 +244,12 @@ export type AssetSummary = {
   activeAddresses: string;
   uniqueSenders: string;
   uniqueReceivers: string;
-  swapsCount: string;
   transfersCount: string;
   otherCount: string;
-  swapShare: string;
   transferShare: string;
   oracleCount: string;
   gasClaimsCount: string;
   ignoredCount: string;
-};
-
-export type AssetDefiRelation = {
-  marketSymbol: string;
-  currentPrice: string | null;
-  change24h: string | null;
-  change7d: string | null;
-  change30d: string | null;
-  trackedLiquidityUsd: string | null;
-  trackedLiquidityBalance: string | null;
-  stablecoin: boolean;
-  hasMarketPrice: boolean;
-  hasTrackedLiquidity: boolean;
 };
 
 export type AssetTypeBreakdown = {
@@ -371,7 +297,6 @@ export type AssetData = SharedPageData & {
   rangeFrom?: string;
   rangeTo?: string;
   summary?: AssetSummary | null;
-  defiRelation?: AssetDefiRelation | null;
   typeBreakdown?: AssetTypeBreakdown[];
   dailyActivity?: AssetDailyActivity[];
   topSenders?: AssetAddress[];
@@ -393,8 +318,8 @@ export type AdminLoginData = SharedPageData & {
 
 export type PageData =
   | DashboardData
-  | DefiData
   | NeoXData
+  | NeoFSData
   | DaysData
   | DayData
   | AssetData

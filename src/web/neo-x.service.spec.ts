@@ -42,15 +42,19 @@ describe('NeoXService', () => {
             chart_data: [
               {
                 date: '2026-04-08',
-                tx_count: 406,
+                transactions_count: 406,
               },
               {
                 date: '2026-04-06',
-                tx_count: 311,
+                transactions_count: 311,
               },
               {
                 date: '2026-04-07',
                 tx_count: 503,
+              },
+              {
+                date: 'invalid-date',
+                transactions_count: 999,
               },
             ],
           }),
@@ -187,7 +191,7 @@ describe('NeoXService', () => {
               hash: `0x${index.toString(16).padStart(2, '0')}`,
               timestamp: `2026-04-09T17:${String(index).padStart(2, '0')}:00.000000Z`,
               status: 'ok',
-              tx_types: ['contract_call'],
+              transaction_types: ['contract_call'],
             })),
           ),
           { status: 200 },
@@ -230,7 +234,7 @@ describe('NeoXService', () => {
               },
               gas_used: '119192',
               value: '0',
-              tx_types: ['contract_call'],
+              transaction_types: ['contract_call'],
               from: {
                 hash: '0xfrom',
                 name: null,
@@ -254,20 +258,29 @@ describe('NeoXService', () => {
           JSON.stringify({
             items: [
               {
-                address: '0xlp-token',
+                address_hash: '0xlp-token',
                 symbol: 'xBNB-WGAS10',
                 name: 'LP Token',
-                holders: '120',
+                holders_count: '120',
                 total_supply: '1000000000000000000',
                 decimals: '18',
                 type: 'ERC-20',
               },
               {
-                address: '0xtoken',
+                address_hash: '0xtoken',
                 symbol: 'xBNB',
                 name: 'NeoX BNB',
-                holders: '950',
+                holders_count: '950',
                 total_supply: '9926871365195354389',
+                decimals: '18',
+                type: 'ERC-20',
+              },
+              {
+                address: '0xlegacy-token',
+                symbol: 'WGAS10',
+                name: 'Wrapped GAS v10',
+                holders: '204',
+                total_supply: '100000000000000000000',
                 decimals: '18',
                 type: 'ERC-20',
               },
@@ -282,7 +295,7 @@ describe('NeoXService', () => {
 
     const [transactions, tokens] = await Promise.all([
       service.getRecentTransactions(6),
-      service.getTopTokens(1),
+      service.getTopTokens(2),
     ]);
 
     expect(transactions).toEqual([
@@ -316,6 +329,15 @@ describe('NeoXService', () => {
         name: 'NeoX BNB',
         holders: 950,
         totalSupply: '9926871365195354389',
+        decimals: 18,
+        type: 'ERC-20',
+      },
+      {
+        address: '0xlegacy-token',
+        symbol: 'WGAS10',
+        name: 'Wrapped GAS v10',
+        holders: 204,
+        totalSupply: '100000000000000000000',
         decimals: 18,
         type: 'ERC-20',
       },

@@ -1,4 +1,5 @@
 const isoDatePattern = /^\d{4}-\d{2}-\d{2}$/;
+const millisecondsPerDay = 24 * 60 * 60 * 1000;
 
 const formatDateParts = (
   date: Date,
@@ -78,4 +79,30 @@ export const yesterdayInTimeZone = (timeZone = 'Europe/Warsaw'): string => {
   const now = new Date();
   const yesterday = new Date(now.getTime() - 24 * 60 * 60 * 1000);
   return formatDate(yesterday, timeZone);
+};
+
+export const normalizeIsoDate = (value?: string | null): string | null => {
+  if (!value) {
+    return null;
+  }
+
+  const trimmed = value.trim();
+  if (!isoDatePattern.test(trimmed) || !isValidIsoDate(trimmed)) {
+    return null;
+  }
+
+  return trimmed;
+};
+
+export const countInclusiveDays = (from?: string | null, to?: string | null): number => {
+  const normalizedFrom = normalizeIsoDate(from);
+  const normalizedTo = normalizeIsoDate(to);
+  if (!normalizedFrom || !normalizedTo || normalizedFrom > normalizedTo) {
+    return 0;
+  }
+
+  const start = parseDate(normalizedFrom);
+  const end = parseDate(normalizedTo);
+
+  return Math.floor((end.getTime() - start.getTime()) / millisecondsPerDay) + 1;
 };

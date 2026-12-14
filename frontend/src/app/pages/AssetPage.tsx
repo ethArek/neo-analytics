@@ -67,7 +67,6 @@ export const AssetPage: React.FC = () => {
   const rangeTo = data.rangeTo ?? '';
   const rangeLabel = data.rangeLabel ?? '';
   const summary = data.summary ?? null;
-  const defiRelation = data.defiRelation ?? null;
   const typeBreakdown = ensureArray(data.typeBreakdown);
   const dailyActivity = ensureArray(data.dailyActivity);
   const topSenders = ensureArray(data.topSenders);
@@ -82,7 +81,6 @@ export const AssetPage: React.FC = () => {
     topReceivers.length > 0 ||
     dailyActivity.length > 0 ||
     recentTransactions.length > 0;
-  const hasDefiContext = Boolean(defiRelation);
 
   return (
     <main className="container">
@@ -93,8 +91,7 @@ export const AssetPage: React.FC = () => {
           <span className="pill">Asset detail</span>
           <h1>{assetLabel}</h1>
           <p className="subtitle">
-            Transfer volume, active addresses, transaction mix, and DeFi context for the selected
-            asset.
+            Transfer volume, active addresses, and transaction mix for the selected asset.
           </p>
           <div className="hero-meta">
             {assetId ? <span className="mono">{assetId}</span> : null}
@@ -132,11 +129,6 @@ export const AssetPage: React.FC = () => {
               {summary.uniqueSenders} senders · {summary.uniqueReceivers} receivers
             </small>
           </div>
-          <div className="card" data-animate style={delayStyle('0.16s')}>
-            <span>Swap share</span>
-            <strong>{summary.swapShare}</strong>
-            <small>{summary.swapsCount} swap transactions</small>
-          </div>
           <div className="card" data-animate style={delayStyle('0.2s')}>
             <span>Transfer share</span>
             <strong>{summary.transferShare}</strong>
@@ -151,61 +143,10 @@ export const AssetPage: React.FC = () => {
             </small>
           </div>
         </section>
-      ) : hasActivityData || hasDefiContext ? (
+      ) : hasActivityData ? (
         <section className="empty-state" data-animate style={delayStyle('0.04s')}>
           <h2>No activity in the selected range</h2>
-          <p>
-            This asset has no indexed transfers in the selected dates yet. You can broaden the range
-            or use the DeFi context below if the token is present in current Flamingo feeds.
-          </p>
-        </section>
-      ) : null}
-
-      {defiRelation ? (
-        <section className="summary-section" data-animate style={delayStyle('0.28s')}>
-          <div className="summary-header">
-            <div>
-              <h2>DeFi relation</h2>
-              <p className="summary-subtitle">
-                Current Flamingo pricing and tracked liquidity context for this asset.
-              </p>
-            </div>
-            {defiRelation.stablecoin ? <span className="pill">Stablecoin</span> : null}
-          </div>
-          <div className="summary-grid">
-            <div className="card accent">
-              <span>Current Flamingo price</span>
-              <strong>{defiRelation.currentPrice ?? '-'}</strong>
-              <small>{defiRelation.marketSymbol}</small>
-            </div>
-            <div className="card">
-              <span>24h change</span>
-              <strong>{defiRelation.change24h ?? '-'}</strong>
-            </div>
-            <div className="card">
-              <span>7 day change</span>
-              <strong>{defiRelation.change7d ?? '-'}</strong>
-            </div>
-            <div className="card">
-              <span>30 day change</span>
-              <strong>{defiRelation.change30d ?? '-'}</strong>
-            </div>
-            <div className="card">
-              <span>Tracked liquidity</span>
-              <strong>{defiRelation.trackedLiquidityUsd ?? '-'}</strong>
-              <small>
-                {defiRelation.trackedLiquidityBalance
-                  ? `${defiRelation.trackedLiquidityBalance} ${defiRelation.marketSymbol}`
-                  : 'Not present in tracked liquidity snapshot'}
-              </small>
-            </div>
-          </div>
-          {!defiRelation.hasMarketPrice && !defiRelation.hasTrackedLiquidity ? (
-            <p className="summary-subtitle">
-              No live Flamingo market or tracked liquidity context is available for this asset right
-              now.
-            </p>
-          ) : null}
+          <p>Broaden the date range to look for indexed transfers for this asset.</p>
         </section>
       ) : null}
 
@@ -326,13 +267,10 @@ export const AssetPage: React.FC = () => {
         </>
       ) : null}
 
-      {!hasActivityData && !hasDefiContext ? (
+      {!hasActivityData ? (
         <section className="empty-state" data-animate style={delayStyle('0.52s')}>
           <h2>No indexed context for this asset yet</h2>
-          <p>
-            We could not find on-chain activity or DeFi metadata for this asset in the current
-            dataset.
-          </p>
+          <p>There is no indexed on-chain activity for this asset in the selected range.</p>
         </section>
       ) : null}
     </main>

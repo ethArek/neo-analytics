@@ -6,12 +6,12 @@ import {
   Headers,
   Inject,
   Logger,
+  Optional,
   Post,
   Query,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { ApiExcludeEndpoint, ApiQuery, ApiTags } from '@nestjs/swagger';
-import { Prisma } from '@prisma/client';
 import {
   formatDate,
   parseDate,
@@ -20,6 +20,7 @@ import {
 } from '../ingestion/date-utils';
 import { IngestionBusyError, IngestionService } from '../ingestion/ingestion.service';
 import { StatsService } from '../stats/stats.service';
+import { NeoFSService } from './neo-fs.service';
 import { NeoXHistoryService } from './neo-x-history.service';
 
 @ApiTags('stats')
@@ -32,6 +33,7 @@ export class ApiController {
     @Inject(IngestionService) private readonly ingestionService: IngestionService,
     @Inject(NeoXHistoryService) private readonly neoXHistoryService: NeoXHistoryService,
     @Inject(ConfigService) private readonly configService: ConfigService,
+    @Optional() @Inject(NeoFSService) private readonly neoFSService?: NeoFSService,
   ) {}
 
   @Get('stats')
@@ -169,6 +171,63 @@ export class ApiController {
     return stats.map((stat) => this.serializeTopAddress(stat));
   }
 
+  @Get('neo-fs')
+  @ApiQuery({ name: 'from', required: false, example: '2026-12-01' })
+  @ApiQuery({ name: 'to', required: false, example: '2026-12-14' })
+  async neoFS(@Query('from') from?: string, @Query('to') to?: string) {
+    this.assertValidDateRange(from, to);
+    if (!this.neoFSService) {
+      return {
+        snapshot: null,
+        range: null,
+        history: [],
+      };
+    }
+
+    const { snapshot, history } = await this.neoFSService.getDashboardData();
+    const filteredHistory = history.filter((point) => {
+      if (from && point.date < from) {
+        return false;
+      }
+
+      if (to && point.date > to) {
+        return false;
+      }
+
+      return true;
+    });
+    const rangeFrom = filteredHistory[0]?.date ?? null;
+    const rangeTo = filteredHistory[filteredHistory.length - 1]?.date ?? null;
+
+    return {
+      snapshot: snapshot
+        ? {
+            observedAt: snapshot.observedAt.toISOString(),
+            status: snapshot.status,
+            objectCount: snapshot.objectCount.toString(),
+            containerCount: snapshot.containerCount,
+            containersSizeBytes: snapshot.containersSizeBytes,
+            capacityGiB: snapshot.capacityGiB,
+            networkEpoch: snapshot.networkEpoch,
+            networkMapVersion: snapshot.networkMapVersion,
+            epochDurationSec: snapshot.epochDurationSec,
+            storageNodeCount: snapshot.storageNodeCount,
+            storageNodeLocations: snapshot.storageNodeLocations,
+          }
+        : null,
+      range: rangeFrom && rangeTo ? { from: rangeFrom, to: rangeTo } : null,
+      history: filteredHistory.map((point) => ({
+        date: point.date,
+        observedAt: point.observedAt,
+        reportedObjectCount: point.reportedObjectCount.toString(),
+        reportedObjectCountChange:
+          point.reportedObjectCountChange === null
+            ? null
+            : point.reportedObjectCountChange.toString(),
+      })),
+    };
+  }
+
   @Post('jobs/run')
   @ApiExcludeEndpoint()
   async runJob(@Body('date') date?: string, @Headers('x-admin-token') token?: string) {
@@ -282,37 +341,6 @@ export class ApiController {
     return { status: 'ok', from, to: endDate, days: days.length };
   }
 
-  @Post('jobs/backfill-swap-usd')
-  @ApiExcludeEndpoint()
-  async backfillSwapUsd(
-    @Body('from') from: string,
-    @Body('to') to: string | undefined,
-    @Headers('x-admin-token') token?: string,
-  ) {
-    if (!this.isAuthorized(token)) {
-      return { status: 'error', message: 'Unauthorized' };
-    }
-
-    if (!from) {
-      return { status: 'error', message: 'from is required' };
-    }
-
-    this.assertValidDateRange(from, to);
-    try {
-      const result = await this.ingestionService.backfillSwapUsdValues(from, to);
-
-      return {
-        status: 'ok',
-        from,
-        to: result.to,
-        days: result.days,
-        transactions: result.transactions,
-      };
-    } catch (error) {
-      return this.serializeJobError(error);
-    }
-  }
-
   @Post('jobs/backfill-10-minutes')
   @ApiExcludeEndpoint()
   async backfillTenMinutes(@Body('from') from?: string, @Headers('x-admin-token') token?: string) {
@@ -351,8 +379,6 @@ export class ApiController {
     return stats.reduce(
       (acc, stat) => {
         acc.totalTxCount += stat.totalTxCount;
-        acc.swapsCount += stat.swapsCount;
-        acc.swapsUsdValue = this.addDecimalStrings(acc.swapsUsdValue, stat.swapsUsdValue);
         acc.oracleCount += stat.oracleCount;
         acc.transfersCount += stat.transfersCount;
         acc.gasClaimsCount += stat.gasClaimsCount;
@@ -371,8 +397,6 @@ export class ApiController {
       {
         date: stats[0]?.date ?? new Date(),
         totalTxCount: 0,
-        swapsCount: 0,
-        swapsUsdValue: '0',
         oracleCount: 0,
         transfersCount: 0,
         gasClaimsCount: 0,
@@ -392,8 +416,6 @@ export class ApiController {
   private serializeStat(stat: {
     date: Date;
     totalTxCount: number;
-    swapsCount: number;
-    swapsUsdValue: string;
     oracleCount: number;
     transfersCount: number;
     gasClaimsCount: number;
@@ -449,13 +471,6 @@ export class ApiController {
     }
 
     return Math.floor(parsed);
-  }
-
-  private addDecimalStrings(left: string, right: string): string {
-    const leftDecimal = new Prisma.Decimal(left);
-    const rightDecimal = new Prisma.Decimal(right);
-
-    return leftDecimal.add(rightDecimal).toString();
   }
 
   private buildDateRange(from: string, to: string): string[] {

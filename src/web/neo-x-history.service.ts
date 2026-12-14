@@ -173,14 +173,23 @@ export class NeoXHistoryService {
     }
 
     if (networkStats) {
-      const latestDate = formatDate(new Date(), 'UTC');
-      const current = records.get(latestDate);
-      const txCount = networkStats.transactionsToday ?? current?.txCount;
+      const todayUtc = formatDate(new Date(), 'UTC');
+      const currentToday = records.get(todayUtc);
+      const latestChartPoint = transactionChart[transactionChart.length - 1];
+      // Blockscout's /stats `transactions_today` often mirrors the latest closed day from
+      // /stats/charts/transactions rather than today's live UTC tally. Attach the snapshot to that
+      // chart date instead of duplicating yesterday's txCount into today's row.
+      const mirrorsLatestChartDay =
+        !currentToday &&
+        latestChartPoint !== undefined &&
+        latestChartPoint.date < todayUtc &&
+        (networkStats.transactionsToday === null ||
+          networkStats.transactionsToday === latestChartPoint.txCount);
 
-      if (txCount !== null && txCount !== undefined) {
-        records.set(latestDate, {
-          date: latestDate,
-          txCount,
+      if (mirrorsLatestChartDay) {
+        records.set(latestChartPoint.date, {
+          date: latestChartPoint.date,
+          txCount: latestChartPoint.txCount,
           transactionsToday: networkStats.transactionsToday,
           totalAddresses: networkStats.totalAddresses,
           totalBlocks: networkStats.totalBlocks,
@@ -189,6 +198,22 @@ export class NeoXHistoryService {
           averageGasPriceGwei: networkStats.averageGasPriceGwei,
           gasUsedToday: networkStats.gasUsedToday,
         });
+      } else {
+        const txCount = networkStats.transactionsToday ?? currentToday?.txCount;
+
+        if (txCount !== null && txCount !== undefined) {
+          records.set(todayUtc, {
+            date: todayUtc,
+            txCount,
+            transactionsToday: networkStats.transactionsToday,
+            totalAddresses: networkStats.totalAddresses,
+            totalBlocks: networkStats.totalBlocks,
+            totalTransactions: networkStats.totalTransactions,
+            averageBlockTimeMs: networkStats.averageBlockTimeMs,
+            averageGasPriceGwei: networkStats.averageGasPriceGwei,
+            gasUsedToday: networkStats.gasUsedToday,
+          });
+        }
       }
     }
 

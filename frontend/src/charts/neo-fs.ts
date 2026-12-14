@@ -1,4 +1,6 @@
 import {
+  BarController,
+  BarElement,
   CategoryScale,
   Chart,
   type ChartConfiguration,
@@ -12,9 +14,11 @@ import {
   Tooltip,
 } from 'chart.js';
 import type { Theme } from '../app/theme';
-import type { DefiChartData } from '../app/types';
+import type { NeoFSChartData } from '../app/types';
 
 Chart.register(
+  BarController,
+  BarElement,
   CategoryScale,
   Filler,
   Legend,
@@ -57,7 +61,7 @@ const createChart = <TType extends ChartType>(
   return new Chart(ctx, config);
 };
 
-export const initDefiCharts = (data: DefiChartData, theme: Theme = 'light') => {
+export const initNeoFSCharts = (data: NeoFSChartData, theme: Theme = 'light') => {
   if (!data) {
     return;
   }
@@ -73,6 +77,8 @@ export const initDefiCharts = (data: DefiChartData, theme: Theme = 'light') => {
     theme === 'dark' ? 'rgba(2, 6, 23, 0.94)' : 'rgba(10, 31, 20, 0.92)',
   );
   const tooltipInk = getCssVar('--tooltip-ink', theme === 'dark' ? '#f3f6fb' : '#ffffff');
+  const accent = getCssVar('--accent', '#16a34a');
+  const accentRgb = getCssVar('--accent-rgb', '22, 163, 74');
 
   Chart.defaults.font.family = '"IBM Plex Sans", "Segoe UI", sans-serif';
   Chart.defaults.color = chartInk;
@@ -82,32 +88,28 @@ export const initDefiCharts = (data: DefiChartData, theme: Theme = 'light') => {
   Chart.defaults.elements.point.hitRadius = 12;
   Chart.defaults.elements.point.borderWidth = 2;
   Chart.defaults.elements.point.backgroundColor = chartCard;
+  Chart.defaults.plugins.legend.labels.color = chartInk;
   Chart.defaults.plugins.tooltip.backgroundColor = tooltipBackground;
   Chart.defaults.plugins.tooltip.titleColor = tooltipInk;
   Chart.defaults.plugins.tooltip.bodyColor = tooltipInk;
   Chart.defaults.plugins.tooltip.borderColor = chartBorder;
   Chart.defaults.plugins.tooltip.borderWidth = 1;
 
-  const accent = getCssVar('--accent', '#16a34a');
-  const accentRgb = getCssVar('--accent-rgb', '22, 163, 74');
-  const accent2 = getCssVar('--accent-2', '#0ea5a4');
-  const accent2Rgb = getCssVar('--accent-2-rgb', '14, 165, 164');
   const { labels, series } = data;
-
-  const swapUsdCtx = getContext('chart-defi-swap-usd');
-  if (swapUsdCtx) {
-    createChart(swapUsdCtx, {
+  const objectsCtx = getContext('chart-neofs-objects');
+  if (objectsCtx) {
+    createChart(objectsCtx, {
       type: 'line',
       data: {
         labels,
         datasets: [
           {
-            label: 'Estimated swap USD value',
-            data: series.swapUsdValue,
+            label: 'MainNet objects',
+            data: series.objectCount,
             borderColor: accent,
-            backgroundColor: withAlpha(accentRgb, 0.2),
+            backgroundColor: withAlpha(accentRgb, 0.18),
             fill: true,
-            tension: 0.35,
+            tension: 0.25,
             borderWidth: 2,
           },
         ],
@@ -122,27 +124,32 @@ export const initDefiCharts = (data: DefiChartData, theme: Theme = 'light') => {
           legend: { display: false },
         },
         scales: {
-          y: { beginAtZero: true },
+          y: { beginAtZero: false },
         },
       },
     });
   }
 
-  const swapsCtx = getContext('chart-defi-swaps');
-  if (swapsCtx) {
-    createChart(swapsCtx, {
-      type: 'line',
+  const changeCtx = getContext('chart-neofs-change');
+  if (changeCtx) {
+    const changeColors = series.objectCountChange.map((value) => {
+      if (value === null || value >= 0) {
+        return withAlpha(accentRgb, 0.72);
+      }
+
+      return 'rgba(239, 68, 68, 0.72)';
+    });
+
+    createChart(changeCtx, {
+      type: 'bar',
       data: {
         labels,
         datasets: [
           {
-            label: 'Swap transactions',
-            data: series.swaps,
-            borderColor: accent2,
-            backgroundColor: withAlpha(accent2Rgb, 0.18),
-            fill: true,
-            tension: 0.35,
-            borderWidth: 2,
+            label: 'Daily net change',
+            data: series.objectCountChange,
+            backgroundColor: changeColors,
+            borderRadius: 4,
           },
         ],
       },
