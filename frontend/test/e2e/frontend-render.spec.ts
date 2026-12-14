@@ -328,6 +328,72 @@ const captureScreenshot = async (page: Page, testInfo: TestInfo, fileName: strin
   await testInfo.attach(fileName, { path: screenshotPath, contentType: 'image/png' });
 };
 
+const neoFSSeed: PageSeed = {
+  page: 'neo-fs',
+  data: {
+    marketPrices: {
+      neo: {
+        price: '$1.31',
+        change24h: '-3.26%',
+        tone: 'negative',
+      },
+      gas: {
+        price: '$0.8425',
+        change24h: '-2.25%',
+        tone: 'negative',
+      },
+    },
+    nav: {
+      neoFS: true,
+    },
+    status: 'ready',
+    rangeLabel: '2026-12-13 to 2026-12-14',
+    rangeFrom: '2026-12-13',
+    rangeTo: '2026-12-14',
+    availableRangeLabel: '2026-12-13 to 2026-12-14',
+    summaryCards: [
+      {
+        label: 'MainNet objects',
+        value: '149,294',
+        detail: '2026-12-14 20:20:04 UTC',
+        accent: true,
+      },
+      {
+        label: 'Daily object change',
+        value: '+294',
+        detail: '2026-12-14',
+      },
+      {
+        label: 'Used capacity',
+        value: '603.1 GiB',
+        detail: '0.63% of 93.61 TiB total',
+      },
+    ],
+    chartData: {
+      labels: ['2026-12-13', '2026-12-14'],
+      series: {
+        objectCount: [149000, 149294],
+        objectCountChange: [null, 294],
+      },
+    },
+    dailyHistory: [
+      {
+        dateLabel: '2026-12-14',
+        objectCountLabel: '149,294',
+        changeLabel: '+294',
+        changeTone: 'positive',
+        observedAtLabel: '2026-12-14 20:20:04 UTC',
+      },
+    ],
+    nodeLocations: [
+      {
+        location: 'Falkenstein',
+        nodeCountLabel: '1 node',
+      },
+    ],
+  },
+};
+
 test.describe('frontend rendering', () => {
   test('dashboard renders summary and lists', async ({ page }, testInfo) => {
     await seedAppPage(page, dashboardSeed);
@@ -351,6 +417,21 @@ test.describe('frontend rendering', () => {
       'https://xexplorer.neo.org/address/0x895efB0Fd69712a36b13143533287Ece94FD5C2F',
     );
     await captureScreenshot(page, testInfo, 'neo-x.png');
+  });
+
+  test('neo fs page renders status metrics, history, and node locations', async ({
+    page,
+  }, testInfo) => {
+    await seedAppPage(page, neoFSSeed);
+    await expect(page.getByRole('heading', { name: 'NeoFS overview' })).toBeVisible();
+    await expect(
+      page.getByRole('heading', { name: 'Daily MainNet object snapshots' }),
+    ).toBeVisible();
+    await expect(
+      page.getByRole('heading', { name: 'MainNet storage node locations' }),
+    ).toBeVisible();
+    await expect(page.getByText('Falkenstein')).toBeVisible();
+    await captureScreenshot(page, testInfo, 'neo-fs.png');
   });
 
   test('days table renders range rows', async ({ page }, testInfo) => {

@@ -10,14 +10,17 @@ describe('Navbar', () => {
       </ThemeProvider>,
     );
 
-    const neoXLink = screen.getByRole('link', { name: 'Neo X new' });
+    const neoXLink = screen.getByRole('link', { name: 'Neo X' });
+    const neoFSLink = screen.getByRole('link', { name: 'NeoFS new' });
     const neoN3Link = screen.getByText('Neo N3');
 
     expect(neoXLink).toHaveClass('nav-link', 'is-active');
     expect(neoN3Link).toHaveClass('nav-link');
     expect(neoN3Link).not.toHaveClass('is-active');
-    expect(neoXLink).toHaveTextContent('new');
-    expect(screen.getByRole('link', { name: 'Neo X new' })).toHaveAttribute('href', '/neo-x');
+    expect(neoXLink).not.toHaveTextContent('new');
+    expect(neoFSLink).toHaveTextContent('new');
+    expect(neoXLink).toHaveAttribute('href', '/neo-x');
+    expect(neoFSLink).toHaveAttribute('href', '/neo-fs');
     expect(screen.getByRole('link', { name: /Neo Analytics/i })).toHaveAttribute('href', '/neo-x');
     expect(screen.getByRole('button', { name: /switch to light mode/i })).toBeInTheDocument();
   });

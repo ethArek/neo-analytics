@@ -26,7 +26,10 @@ export const Navbar: React.FC<NavbarProps> = ({
           Neo N3
         </a>
         <a className={navClass(nav?.neoX)} href="/neo-x">
-          <span>Neo X</span>
+          Neo X
+        </a>
+        <a className={navClass(nav?.neoFS)} href="/neo-fs">
+          <span>NeoFS</span>
           <span className="nav-badge">new</span>
         </a>
         <a className={navClass(nav?.faq)} href="/faq">

@@ -9,6 +9,10 @@ jest.mock('../charts/neo-x', () => ({
   initNeoXCharts: jest.fn(),
 }));
 
+jest.mock('../charts/neo-fs', () => ({
+  initNeoFSCharts: jest.fn(),
+}));
+
 describe('App', () => {
   beforeEach(() => {
     delete window.__PAGE__;
@@ -99,6 +103,29 @@ describe('App', () => {
 
     expect(screen.getByRole('heading', { name: 'Neo X overview' })).toBeInTheDocument();
     expect(screen.getByText('Transactions in range')).toBeInTheDocument();
+  });
+
+  it('renders the NeoFS page when requested', () => {
+    window.__PAGE__ = 'neo-fs';
+    window.__PAGE_DATA__ = {
+      nav: {
+        neoFS: true,
+      },
+      rangeLabel: '2026-12-13 to 2026-12-14',
+      summaryCards: [
+        {
+          label: 'MainNet objects',
+          value: '149,294',
+        },
+      ],
+      dailyHistory: [],
+      nodeLocations: [],
+    };
+
+    render(<App />);
+
+    expect(screen.getByRole('heading', { name: 'NeoFS overview' })).toBeInTheDocument();
+    expect(screen.getByText('149,294')).toBeInTheDocument();
   });
 
   it('falls back to the dashboard page', () => {

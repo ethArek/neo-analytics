@@ -3,6 +3,7 @@ import type { Response } from 'express';
 import type { StatsService } from '../stats/stats.service';
 import type { AssetMetadataService } from './asset-metadata.service';
 import type { MarketPricesService } from './market-prices.service';
+import type { NeoFSService } from './neo-fs.service';
 import type { NeoXHistoryService } from './neo-x-history.service';
 import type { NeoXService } from './neo-x.service';
 import { WebController } from './web.controller';
@@ -18,9 +19,10 @@ const extractPageData = (html: string): Record<string, unknown> => {
 
 describe('WebController (Neo X)', () => {
   const createController = (overrides: {
-    dashboardHistory: Awaited<ReturnType<NeoXHistoryService['getDashboardHistory']>>;
+    dashboardHistory?: Awaited<ReturnType<NeoXHistoryService['getDashboardHistory']>>;
     recentTransactions?: Awaited<ReturnType<NeoXService['getRecentTransactions']>>;
     topTokens?: Awaited<ReturnType<NeoXService['getTopTokens']>>;
+    neoFSData?: Awaited<ReturnType<NeoFSService['getDashboardData']>>;
   }) => {
     const configService = new ConfigService({
       app: {
@@ -34,12 +36,21 @@ describe('WebController (Neo X)', () => {
       }),
     } as unknown as MarketPricesService;
     const neoXHistoryService = {
-      getDashboardHistory: jest.fn().mockResolvedValue(overrides.dashboardHistory),
+      getDashboardHistory: jest
+        .fn()
+        .mockResolvedValue(
+          overrides.dashboardHistory ?? { networkStats: null, transactionChart: [] },
+        ),
     } as unknown as NeoXHistoryService;
     const neoXService = {
       getRecentTransactions: jest.fn().mockResolvedValue(overrides.recentTransactions ?? []),
       getTopTokens: jest.fn().mockResolvedValue(overrides.topTokens ?? []),
     } as unknown as NeoXService;
+    const neoFSService = {
+      getDashboardData: jest
+        .fn()
+        .mockResolvedValue(overrides.neoFSData ?? { snapshot: null, history: [] }),
+    } as unknown as NeoFSService;
 
     return new WebController(
       {} as StatsService,
@@ -48,6 +59,7 @@ describe('WebController (Neo X)', () => {
       marketPricesService,
       neoXHistoryService,
       neoXService,
+      neoFSService,
     );
   };
 
@@ -182,5 +194,115 @@ describe('WebController (Neo X)', () => {
     expect(chartData.series.transactions).toEqual([300]);
     expect(chartData.series.rollingAverage).toEqual([200]);
     expect(chartData.series.cumulativeTransactions).toEqual([300]);
+  });
+
+  it('renders NeoFS summary cards, charts, daily history, and binary capacity units', async () => {
+    const controller = createController({
+      neoFSData: {
+        snapshot: {
+          observedAt: new Date('2026-12-14T20:20:04.248Z'),
+          status: 'Healthy',
+          objectCount: 149294n,
+          containerCount: 344,
+          containersSizeBytes: 647569636634,
+          capacityGiB: 95858,
+          networkEpoch: 45205,
+          networkMapVersion: 15,
+          epochDurationSec: 3600,
+          storageNodeCount: 5,
+          storageNodeLocations: [
+            { location: 'Beauharnois', count: 1 },
+            { location: 'Falkenstein', count: 1 },
+          ],
+        },
+        history: [
+          {
+            date: '2026-12-13',
+            observedAt: '2026-12-13T23:55:00.000Z',
+            reportedObjectCount: 149000n,
+            reportedObjectCountChange: null,
+          },
+          {
+            date: '2026-12-14',
+            observedAt: '2026-12-14T20:20:04.248Z',
+            reportedObjectCount: 149294n,
+            reportedObjectCountChange: 294n,
+          },
+        ],
+      },
+    });
+    const { res, getHtml } = createResponseMock();
+
+    await controller.neoFS(res);
+
+    const pageData = extractPageData(getHtml());
+    const summaryCards = pageData.summaryCards as Array<{
+      label: string;
+      value: string;
+      detail?: string;
+    }>;
+    const chartData = pageData.chartData as {
+      labels: string[];
+      series: { objectCount: number[]; objectCountChange: Array<number | null> };
+    };
+    const dailyHistory = pageData.dailyHistory as Array<{
+      dateLabel: string;
+      objectCountLabel: string;
+      changeLabel: string;
+      changeTone: string;
+      observedAtLabel: string;
+    }>;
+
+    expect(pageData.status).toBe('ready');
+    expect(summaryCards[0]).toMatchObject({
+      label: 'MainNet objects',
+      value: '149,294',
+      detail: '2026-12-14 20:20:04 UTC',
+    });
+    expect(summaryCards[1]).toMatchObject({
+      label: 'Daily object change',
+      value: '+294',
+      detail: '2026-12-14',
+    });
+    expect(summaryCards[2]).toMatchObject({
+      label: 'Net change in range',
+      value: '+294',
+      detail: '2026-12-13 to 2026-12-14',
+    });
+    expect(summaryCards).toHaveLength(9);
+    expect(summaryCards[4]).toMatchObject({
+      label: 'Used capacity',
+      value: '603.1 GiB',
+      detail: '0.63% of 93.61 TiB total',
+    });
+    expect(summaryCards[5]).toMatchObject({
+      label: 'Total capacity',
+      value: '93.61 TiB',
+      detail: '95,858 GiB across storage nodes',
+    });
+    expect(summaryCards[6]).toMatchObject({
+      label: 'Network status',
+      value: 'Healthy',
+      detail: 'MainNet status feed',
+    });
+    expect(summaryCards[7]).toMatchObject({
+      label: 'Current epoch',
+      value: '45,205',
+      detail: 'Map v15 · 60m epochs',
+    });
+    expect(chartData).toEqual({
+      labels: ['2026-12-13', '2026-12-14'],
+      series: {
+        objectCount: [149000, 149294],
+        objectCountChange: [null, 294],
+      },
+    });
+    expect(dailyHistory[0]).toEqual({
+      dateLabel: '2026-12-14',
+      objectCountLabel: '149,294',
+      changeLabel: '+294',
+      changeTone: 'positive',
+      observedAtLabel: '2026-12-14 20:20:04 UTC',
+    });
   });
 });

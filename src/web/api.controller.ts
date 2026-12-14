@@ -6,6 +6,7 @@ import {
   Headers,
   Inject,
   Logger,
+  Optional,
   Post,
   Query,
 } from '@nestjs/common';
@@ -19,6 +20,7 @@ import {
 } from '../ingestion/date-utils';
 import { IngestionBusyError, IngestionService } from '../ingestion/ingestion.service';
 import { StatsService } from '../stats/stats.service';
+import { NeoFSService } from './neo-fs.service';
 import { NeoXHistoryService } from './neo-x-history.service';
 
 @ApiTags('stats')
@@ -31,6 +33,7 @@ export class ApiController {
     @Inject(IngestionService) private readonly ingestionService: IngestionService,
     @Inject(NeoXHistoryService) private readonly neoXHistoryService: NeoXHistoryService,
     @Inject(ConfigService) private readonly configService: ConfigService,
+    @Optional() @Inject(NeoFSService) private readonly neoFSService?: NeoFSService,
   ) {}
 
   @Get('stats')
@@ -166,6 +169,63 @@ export class ApiController {
     );
 
     return stats.map((stat) => this.serializeTopAddress(stat));
+  }
+
+  @Get('neo-fs')
+  @ApiQuery({ name: 'from', required: false, example: '2026-12-01' })
+  @ApiQuery({ name: 'to', required: false, example: '2026-12-14' })
+  async neoFS(@Query('from') from?: string, @Query('to') to?: string) {
+    this.assertValidDateRange(from, to);
+    if (!this.neoFSService) {
+      return {
+        snapshot: null,
+        range: null,
+        history: [],
+      };
+    }
+
+    const { snapshot, history } = await this.neoFSService.getDashboardData();
+    const filteredHistory = history.filter((point) => {
+      if (from && point.date < from) {
+        return false;
+      }
+
+      if (to && point.date > to) {
+        return false;
+      }
+
+      return true;
+    });
+    const rangeFrom = filteredHistory[0]?.date ?? null;
+    const rangeTo = filteredHistory[filteredHistory.length - 1]?.date ?? null;
+
+    return {
+      snapshot: snapshot
+        ? {
+            observedAt: snapshot.observedAt.toISOString(),
+            status: snapshot.status,
+            objectCount: snapshot.objectCount.toString(),
+            containerCount: snapshot.containerCount,
+            containersSizeBytes: snapshot.containersSizeBytes,
+            capacityGiB: snapshot.capacityGiB,
+            networkEpoch: snapshot.networkEpoch,
+            networkMapVersion: snapshot.networkMapVersion,
+            epochDurationSec: snapshot.epochDurationSec,
+            storageNodeCount: snapshot.storageNodeCount,
+            storageNodeLocations: snapshot.storageNodeLocations,
+          }
+        : null,
+      range: rangeFrom && rangeTo ? { from: rangeFrom, to: rangeTo } : null,
+      history: filteredHistory.map((point) => ({
+        date: point.date,
+        observedAt: point.observedAt,
+        reportedObjectCount: point.reportedObjectCount.toString(),
+        reportedObjectCountChange:
+          point.reportedObjectCountChange === null
+            ? null
+            : point.reportedObjectCountChange.toString(),
+      })),
+    };
   }
 
   @Post('jobs/run')

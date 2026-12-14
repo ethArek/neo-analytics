@@ -204,4 +204,79 @@ describe('ApiController', () => {
       message: 'Unauthorized',
     });
   });
+
+  it('serializes NeoFS live snapshot and filtered daily object history', async () => {
+    const neoFSServiceStub = {
+      getDashboardData: jest.fn().mockResolvedValue({
+        snapshot: {
+          observedAt: new Date('2026-12-14T20:20:04.248Z'),
+          status: 'Healthy',
+          objectCount: 149294n,
+          containerCount: 344,
+          containersSizeBytes: 647569636634,
+          capacityGiB: 95858,
+          networkEpoch: 45205,
+          networkMapVersion: 15,
+          epochDurationSec: 3600,
+          storageNodeCount: 5,
+          storageNodeLocations: [{ location: 'Falkenstein', count: 1 }],
+        },
+        history: [
+          {
+            date: '2026-12-13',
+            observedAt: '2026-12-13T23:55:00.000Z',
+            reportedObjectCount: 149000n,
+            reportedObjectCountChange: null,
+          },
+          {
+            date: '2026-12-14',
+            observedAt: '2026-12-14T20:20:04.248Z',
+            reportedObjectCount: 149294n,
+            reportedObjectCountChange: 294n,
+          },
+        ],
+      }),
+    };
+    const controller = Reflect.construct(ApiController, [
+      new StatsServiceStub(),
+      new IngestionServiceStub(),
+      new NeoXHistoryServiceStub(),
+      new ConfigService({
+        app: {
+          adminToken: 'secret',
+        },
+      }),
+      neoFSServiceStub,
+    ]) as ApiController;
+
+    const result = await controller.neoFS('2026-12-14', '2026-12-14');
+
+    expect(result).toEqual({
+      snapshot: {
+        observedAt: '2026-12-14T20:20:04.248Z',
+        status: 'Healthy',
+        objectCount: '149294',
+        containerCount: 344,
+        containersSizeBytes: 647569636634,
+        capacityGiB: 95858,
+        networkEpoch: 45205,
+        networkMapVersion: 15,
+        epochDurationSec: 3600,
+        storageNodeCount: 5,
+        storageNodeLocations: [{ location: 'Falkenstein', count: 1 }],
+      },
+      range: {
+        from: '2026-12-14',
+        to: '2026-12-14',
+      },
+      history: [
+        {
+          date: '2026-12-14',
+          observedAt: '2026-12-14T20:20:04.248Z',
+          reportedObjectCount: '149294',
+          reportedObjectCountChange: '294',
+        },
+      ],
+    });
+  });
 });

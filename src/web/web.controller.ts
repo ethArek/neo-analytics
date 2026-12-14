@@ -3,6 +3,7 @@ import {
   Controller,
   Get,
   Inject,
+  Optional,
   Param,
   Query,
   Redirect,
@@ -25,11 +26,13 @@ import { StatsService } from '../stats/stats.service';
 import { formatNumber, formatUnits, toNumber } from '../stats/stats.utils';
 import { getAddressLabel } from './address-labels';
 import { AssetMetadataService } from './asset-metadata.service';
+import { MarketPricesService } from './market-prices.service';
+import { NeoFSService } from './neo-fs.service';
+import type { NeoFSDailyObjectPoint, NeoFSLiveSnapshot } from './neo-fs.service.types';
 import { NeoXHistoryService } from './neo-x-history.service';
 import { DEFAULT_NEO_X_RECENT_TRANSACTIONS_LIMIT, NeoXService } from './neo-x.service';
 import type { NeoXNetworkStats } from './neo-x.service.types';
 import { renderReactPage } from './react-view';
-import { MarketPricesService } from './market-prices.service';
 import type { StatTotals } from './web.controller.types';
 
 type ResolvedNeoXRange = {
@@ -58,6 +61,7 @@ export class WebController {
     @Inject(NeoXHistoryService)
     private readonly neoXHistoryService: NeoXHistoryService,
     @Inject(NeoXService) private readonly neoXService: NeoXService,
+    @Optional() @Inject(NeoFSService) private readonly neoFSService?: NeoFSService,
   ) {}
 
   @Get('/favicon.ico')
@@ -309,6 +313,94 @@ export class WebController {
             holdersLabel: token.holders === null ? '-' : formatNumber(token.holders),
             totalSupplyLabel: this.formatNeoXTokenSupply(token.totalSupply, token.decimals),
             typeLabel: token.type ?? 'Token',
+          })),
+        },
+      }),
+    );
+  }
+
+  @Get('/neo-fs')
+  async neoFS(@Res() res: Response, @Query('from') from?: string, @Query('to') to?: string) {
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
+    res.setHeader('Pragma', 'no-cache');
+    res.setHeader('Expires', '0');
+
+    const [marketPrices, dashboardData] = await Promise.all([
+      this.getMarketPrices(),
+      this.neoFSService
+        ? this.neoFSService.getDashboardData()
+        : Promise.resolve({ snapshot: null, history: [] }),
+    ]);
+    const snapshot = dashboardData.snapshot;
+    const history = dashboardData.history;
+    const availableFrom = history[0]?.date ?? '';
+    const availableTo = history[history.length - 1]?.date ?? '';
+    const range = this.resolveNeoXRange({
+      requestedFrom: from,
+      requestedTo: to,
+      availableFrom,
+      availableTo,
+      fallbackDays: 30,
+    });
+    const neoFSRangeFrom = range.effectiveFrom;
+    const neoFSRangeTo = range.effectiveTo;
+    const filteredHistory =
+      neoFSRangeFrom && neoFSRangeTo
+        ? history.filter((point) => point.date >= neoFSRangeFrom && point.date <= neoFSRangeTo)
+        : [];
+    const hasNeoFSData = Boolean(snapshot) || history.length > 0;
+    const hasVisibleHistory = filteredHistory.length > 0 || history.length === 0;
+    const status =
+      range.status === 'invalid'
+        ? 'error'
+        : !hasNeoFSData
+          ? 'error'
+          : range.status === 'empty' || !hasVisibleHistory
+            ? 'empty'
+            : 'ready';
+    const message =
+      range.status === 'invalid'
+        ? 'Choose a valid date range. "From" must be on or before "To".'
+        : !hasNeoFSData
+          ? 'NeoFS status data is temporarily unavailable.'
+          : range.status === 'empty' || !hasVisibleHistory
+            ? 'No NeoFS daily snapshots are available for the selected range yet.'
+            : null;
+    const summaryCards = this.buildNeoFSSummaryCards(filteredHistory, history, snapshot);
+    const chartData = filteredHistory.length > 0 ? this.buildNeoFSChartData(filteredHistory) : null;
+    const rangeFrom = range.requestedFrom ?? neoFSRangeFrom ?? '';
+    const rangeTo = range.requestedTo ?? neoFSRangeTo ?? rangeFrom;
+
+    return res.send(
+      renderReactPage({
+        title: 'Neo Analytics - NeoFS',
+        page: 'neo-fs',
+        data: {
+          marketPrices,
+          nav: {
+            neoFS: true,
+          },
+          status,
+          message,
+          rangeLabel:
+            this.buildNeoXRangeLabel(neoFSRangeFrom, neoFSRangeTo) ??
+            this.buildNeoXRangeLabel(range.requestedFrom, range.requestedTo) ??
+            'Live status snapshot',
+          rangeFrom,
+          rangeTo,
+          availableRangeLabel: this.buildNeoXRangeLabel(availableFrom, availableTo),
+          summaryCards,
+          chartData,
+          dailyHistory: [...filteredHistory].reverse().map((point) => ({
+            dateLabel: point.date,
+            objectCountLabel: this.formatBigIntCount(point.reportedObjectCount),
+            changeLabel: this.formatSignedBigInt(point.reportedObjectCountChange),
+            changeTone: this.resolveSignedBigIntTone(point.reportedObjectCountChange),
+            observedAtLabel: this.formatNeoXTimestamp(point.observedAt) ?? point.observedAt,
+          })),
+          nodeLocations: (snapshot?.storageNodeLocations ?? []).map((entry) => ({
+            location: entry.location,
+            nodeCountLabel: `${formatNumber(entry.count)} node${entry.count === 1 ? '' : 's'}`,
           })),
         },
       }),
@@ -796,6 +888,189 @@ export class WebController {
     };
   }
 
+  private buildNeoFSSummaryCards(
+    filteredHistory: NeoFSDailyObjectPoint[],
+    allHistory: NeoFSDailyObjectPoint[],
+    snapshot: NeoFSLiveSnapshot | null,
+  ) {
+    const latestPoint = allHistory[allHistory.length - 1] ?? null;
+    const currentObjectCount = snapshot?.objectCount ?? latestPoint?.reportedObjectCount ?? null;
+    const observedDetail = snapshot
+      ? (this.formatNeoXTimestamp(snapshot.observedAt.toISOString()) ?? 'Live status snapshot')
+      : (latestPoint?.date ?? 'Waiting for status sample');
+    const latestChange = latestPoint?.reportedObjectCountChange ?? null;
+    const firstRangePoint = filteredHistory[0] ?? null;
+    const lastRangePoint = filteredHistory[filteredHistory.length - 1] ?? null;
+    const rangeNetChange =
+      filteredHistory.length >= 2 && firstRangePoint && lastRangePoint
+        ? lastRangePoint.reportedObjectCount - firstRangePoint.reportedObjectCount
+        : null;
+    const epochParts: string[] = [];
+    if (snapshot?.networkMapVersion !== null && snapshot?.networkMapVersion !== undefined) {
+      epochParts.push(`Map v${formatNumber(snapshot.networkMapVersion)}`);
+    }
+    if (snapshot?.epochDurationSec !== null && snapshot?.epochDurationSec !== undefined) {
+      const minutes = Math.round(snapshot.epochDurationSec / 60);
+      epochParts.push(`${formatNumber(minutes)}m epochs`);
+    }
+    const totalCapacityBytes =
+      snapshot?.capacityGiB !== null && snapshot?.capacityGiB !== undefined
+        ? snapshot.capacityGiB * 1024 ** 3
+        : null;
+
+    return [
+      {
+        label: 'MainNet objects',
+        value: this.formatBigIntCount(currentObjectCount),
+        detail: observedDetail,
+        accent: true,
+      },
+      {
+        label: 'Daily object change',
+        value: this.formatSignedBigInt(latestChange),
+        detail:
+          latestChange !== null && latestPoint ? latestPoint.date : 'Needs previous UTC day sample',
+      },
+      {
+        label: 'Net change in range',
+        value: this.formatSignedBigInt(rangeNetChange),
+        detail:
+          rangeNetChange !== null && firstRangePoint && lastRangePoint
+            ? `${firstRangePoint.date} to ${lastRangePoint.date}`
+            : 'Needs at least 2 days in range',
+      },
+      {
+        label: 'Containers',
+        value:
+          snapshot?.containerCount === null || snapshot?.containerCount === undefined
+            ? '-'
+            : formatNumber(snapshot.containerCount),
+        detail: 'Active MainNet containers',
+      },
+      {
+        label: 'Used capacity',
+        value: this.formatBinaryBytes(snapshot?.containersSizeBytes ?? null),
+        detail: this.formatNeoFSCapacityDetail(
+          snapshot?.containersSizeBytes ?? null,
+          snapshot?.capacityGiB ?? null,
+        ),
+      },
+      {
+        label: 'Total capacity',
+        value: this.formatBinaryBytes(totalCapacityBytes),
+        detail:
+          snapshot?.capacityGiB !== null && snapshot?.capacityGiB !== undefined
+            ? `${formatNumber(snapshot.capacityGiB)} GiB across storage nodes`
+            : 'Sum of all MainNet storage nodes',
+      },
+      {
+        label: 'Network status',
+        value: snapshot?.status ?? '-',
+        detail: 'MainNet status feed',
+      },
+      {
+        label: 'Current epoch',
+        value:
+          snapshot?.networkEpoch === null || snapshot?.networkEpoch === undefined
+            ? '-'
+            : formatNumber(snapshot.networkEpoch),
+        detail: epochParts.length > 0 ? epochParts.join(' · ') : 'MainNet consensus epoch',
+      },
+      {
+        label: 'Storage nodes',
+        value:
+          snapshot?.storageNodeCount === null || snapshot?.storageNodeCount === undefined
+            ? '-'
+            : formatNumber(snapshot.storageNodeCount),
+        detail:
+          snapshot && snapshot.storageNodeLocations.length > 0
+            ? `Across ${formatNumber(snapshot.storageNodeLocations.length)} MainNet location${
+                snapshot.storageNodeLocations.length === 1 ? '' : 's'
+              }`
+            : 'MainNet node map',
+      },
+    ];
+  }
+
+  private buildNeoFSChartData(points: NeoFSDailyObjectPoint[]) {
+    return {
+      labels: points.map((point) => point.date),
+      series: {
+        objectCount: points.map((point) => Number(point.reportedObjectCount)),
+        objectCountChange: points.map((point) =>
+          point.reportedObjectCountChange === null ? null : Number(point.reportedObjectCountChange),
+        ),
+      },
+    };
+  }
+
+  private formatBigIntCount(value: bigint | null): string {
+    if (value === null) {
+      return '-';
+    }
+
+    return new Intl.NumberFormat('en-US').format(value);
+  }
+
+  private formatSignedBigInt(value: bigint | null): string {
+    if (value === null) {
+      return '-';
+    }
+
+    if (value === 0n) {
+      return '0';
+    }
+
+    const formatted = new Intl.NumberFormat('en-US').format(value);
+    if (value > 0n) {
+      return `+${formatted}`;
+    }
+
+    return formatted;
+  }
+
+  private resolveSignedBigIntTone(value: bigint | null): 'positive' | 'negative' | 'neutral' {
+    if (value === null || value === 0n) {
+      return 'neutral';
+    }
+
+    return value > 0n ? 'positive' : 'negative';
+  }
+
+  private formatBinaryBytes(bytes: number | null): string {
+    if (bytes === null || !Number.isFinite(bytes) || bytes < 0) {
+      return '-';
+    }
+
+    const units = ['B', 'KiB', 'MiB', 'GiB', 'TiB', 'PiB'];
+    let value = bytes;
+    let unitIndex = 0;
+    while (value >= 1024 && unitIndex < units.length - 1) {
+      value /= 1024;
+      unitIndex += 1;
+    }
+
+    const decimals = unitIndex === 0 ? 0 : value >= 100 ? 1 : 2;
+
+    return `${value.toFixed(decimals)} ${units[unitIndex]}`;
+  }
+
+  private formatNeoFSCapacityDetail(usedBytes: number | null, capacityGiB: number | null): string {
+    if (capacityGiB === null || !Number.isFinite(capacityGiB) || capacityGiB <= 0) {
+      return 'MainNet payload size (all replicas)';
+    }
+
+    const totalBytes = capacityGiB * 1024 ** 3;
+    const totalLabel = this.formatBinaryBytes(totalBytes);
+    if (usedBytes === null || !Number.isFinite(usedBytes) || usedBytes < 0) {
+      return `Total capacity ${totalLabel}`;
+    }
+
+    const utilizationPercent = (usedBytes / totalBytes) * 100;
+
+    return `${utilizationPercent.toFixed(2)}% of ${totalLabel} total`;
+  }
+
   private buildNeoXRangeLabel(from?: string | null, to?: string | null): string | null {
     const normalizedFrom = normalizeIsoDate(from);
     const normalizedTo = normalizeIsoDate(to);
@@ -828,7 +1103,10 @@ export class WebController {
       return null;
     }
 
-    return parsed.toISOString().replace('T', ' ').replace('.000Z', ' UTC');
+    return parsed
+      .toISOString()
+      .replace('T', ' ')
+      .replace(/\.\d{3}Z$/, ' UTC');
   }
 
   private formatNeoXMethodLabel(value?: string | null): string {

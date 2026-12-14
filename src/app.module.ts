@@ -18,6 +18,7 @@ import { NeoXHistoryJob } from './web/neo-x-history.job';
 import { NeoXHistoryService } from './web/neo-x-history.service';
 import { NeoXService } from './web/neo-x.service';
 import { MarketPricesService } from './web/market-prices.service';
+import { NeoFSService } from './web/neo-fs.service';
 
 @Module({
   imports: [
@@ -37,6 +38,7 @@ import { MarketPricesService } from './web/market-prices.service';
     AdminService,
     AssetMetadataService,
     MarketPricesService,
+    NeoFSService,
     NeoXService,
     NeoXHistoryService,
     NeoXHistoryJob,

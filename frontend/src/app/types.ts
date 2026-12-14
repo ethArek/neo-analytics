@@ -3,6 +3,7 @@ export type ChangeTone = 'positive' | 'negative' | 'neutral';
 export type NavState = {
   dashboard?: boolean;
   neoX?: boolean;
+  neoFS?: boolean;
   faq?: boolean;
   specialThanks?: boolean;
 };
@@ -132,6 +133,41 @@ export type NeoXData = SharedPageData & {
   chartData?: NeoXChartData | null;
   recentTransactions?: NeoXRecentTransaction[];
   topTokens?: NeoXToken[];
+};
+
+export type NeoFSChartData = {
+  labels: string[];
+  series: {
+    objectCount: number[];
+    objectCountChange: Array<number | null>;
+  };
+};
+
+export type NeoFSDailyHistoryRow = {
+  dateLabel: string;
+  objectCountLabel: string;
+  changeLabel: string;
+  changeTone: ChangeTone;
+  observedAtLabel: string;
+};
+
+export type NeoFSNodeLocationItem = {
+  location: string;
+  nodeCountLabel: string;
+};
+
+export type NeoFSData = SharedPageData & {
+  nav?: NavState;
+  status?: 'ready' | 'empty' | 'error';
+  message?: string | null;
+  rangeLabel?: string;
+  rangeFrom?: string;
+  rangeTo?: string;
+  availableRangeLabel?: string | null;
+  summaryCards?: MetricCard[];
+  chartData?: NeoFSChartData | null;
+  dailyHistory?: NeoFSDailyHistoryRow[];
+  nodeLocations?: NeoFSNodeLocationItem[];
 };
 
 export type DaysStat = {
@@ -283,6 +319,7 @@ export type AdminLoginData = SharedPageData & {
 export type PageData =
   | DashboardData
   | NeoXData
+  | NeoFSData
   | DaysData
   | DayData
   | AssetData
